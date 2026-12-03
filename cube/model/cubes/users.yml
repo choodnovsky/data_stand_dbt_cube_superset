@@ -1,0 +1,134 @@
+cubes:
+  - name: users
+    sql_table: cube.dim_users
+    public: false             # куб — строительный блок; наружу (API, Superset) смотрят только views
+    title: Users
+    description: >
+      Измерение «Пользователь»: 1 строка = 1 пользователь.
+      Источник — dbt-модель cube__dim_users (view поверх silver).
+      К нему джойнятся факты (order_items, orders) по many_to_one.
+      Обратная связь users → order_items нужна только для когортной view `cohorts`,
+      где корень — пользователь (иначе неплатящие выпадут из когорты).
+
+    joins:
+      - name: order_items
+        sql: "{CUBE}.user_id = {order_items}.user_id"
+        relationship: one_to_many
+
+    dimensions:
+      # --- Ключ ---
+      - name: user_id
+        sql: user_id
+        type: number
+        primary_key: true
+        public: true
+        title: User ID
+
+      # --- Демография ---
+      - name: gender
+        sql: gender
+        type: string
+        title: Gender
+
+      - name: age
+        sql: age
+        type: number
+        title: Age
+
+      - name: age_group
+        sql: age_group
+        type: string
+        title: Age Group
+
+      # --- География ---
+      - name: country
+        sql: country
+        type: string
+        title: Country
+
+      - name: state
+        sql: state
+        type: string
+        title: State
+
+      - name: city
+        sql: city
+        type: string
+        title: City
+
+      # --- Маркетинг ---
+      - name: traffic_source
+        sql: traffic_source
+        type: string
+        title: Traffic Source
+
+      # --- Время ---
+      - name: user_created_at
+        sql: user_created_at
+        type: time
+        title: Registration Date
+
+      - name: first_order_at
+        sql: first_order_at
+        type: time
+        title: First Order Date
+        description: Первый заказ не в статусе Cancelled. NULL — ещё не покупал. День 0 когорты покупателей.
+
+      - name: last_order_at
+        sql: last_order_at
+        type: time
+        title: Last Order Date
+        description: Последний заказ не в статусе Cancelled. Основа чёрна.
+
+    measures:
+      - name: count
+        type: count
+        title: Users
+
+      # ================= КОГОРТЫ ПОКУПАТЕЛЕЙ (ритейл) =================
+      # Когорта = покупатели, сделавшие ПЕРВУЮ покупку в периоде (день 0 = first_order_at).
+      # Матурити: в горизонте N учитываются только прожившие >= N дней после первой покупки
+      # на дату среза (последний день данных). Знаменатель всех когортных метрик.
+      {%- for h in [0, 1, 3, 7, 14, 30, 60, 90, 180, 365] %}
+
+      - name: cohort_size_d{{ h }}
+        type: count
+        title: "Cohort Size D{{ h }} (matured)"
+        description: "Покупатели когорты, прожившие >= {{ h }} дн. после первой покупки."
+        filters:
+          - sql: "{CUBE}.first_order_at IS NOT NULL"
+          - sql: "toDate({CUBE}.first_order_at) + {{ h }} <= (SELECT max(toDate(order_created_at)) FROM cube.fct_order_items)"
+      {%- endfor %}
+
+      # Знаменатели выше — служебные (во view не выводятся): ими пользуются retention/ARPU dN.
+
+      # Ёмкость когорты: все, кто сделал первую покупку в периоде (день 0). Без матурити.
+      - name: cohort_size
+        type: count
+        title: Cohort Size
+        description: "Покупатели, сделавшие первую покупку в периоде когорты (день 0)."
+        filters:
+          - sql: "{CUBE}.first_order_at IS NOT NULL"
+
+      # --- Чёрн: нет покупок дольше 90 дней на дату среза ---
+      # Кандидаты — только те, кто купил впервые >= 90 дней назад (иначе уйти ещё не успели).
+      - name: churn_base
+        type: count
+        title: Churn Base
+        filters:
+          - sql: "{CUBE}.first_order_at IS NOT NULL"
+          - sql: "toDate({CUBE}.first_order_at) + 90 <= (SELECT max(toDate(order_created_at)) FROM cube.fct_order_items)"
+
+      - name: churned
+        type: count
+        title: Churned (no orders 90+ days)
+        filters:
+          - sql: "{CUBE}.first_order_at IS NOT NULL"
+          - sql: "toDate({CUBE}.first_order_at) + 90 <= (SELECT max(toDate(order_created_at)) FROM cube.fct_order_items)"
+          - sql: "toDate({CUBE}.last_order_at) + 90 < (SELECT max(toDate(order_created_at)) FROM cube.fct_order_items)"
+
+      - name: churn_rate
+        sql: "1.0 * {churned} / nullIf({churn_base}, 0)"
+        type: number
+        format: percent
+        title: Churn Rate

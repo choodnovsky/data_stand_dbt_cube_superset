@@ -1,0 +1,26 @@
+version: 2
+
+models:
+  - name: silver__ecommerce__dict_distribution_centers
+    description: >
+      Серебряный слой. Словарь распределительных центров.
+    columns:
+      - name: id
+        description: Уникальный идентификатор распределительного центра.
+        data_tests:
+          - not_null
+          - unique
+      - name: name
+        description: Название распределительного центра.
+
+  - name: silver__ecommerce__dict_country_city
+    description: >
+      Серебряный слой. Словарь городов стран
+    columns:
+      - name: country
+        description: Название страны (ключ словаря — должен быть уникален, иначе дубли молча схлопнутся).
+        data_tests:
+          - not_null
+          - unique
+      - name: city
+        description: Название города.

@@ -1,0 +1,58 @@
+version: 2
+
+models:
+  - name: silver__ecommerce__users
+    description: >
+      Серебряный слой. Очищенные пользователи: оставлены возрасты 12–100,
+      имя и фамилия склеены, пол закодирован числом, пустой город
+      заполнен из словаря silver.ecommerce__dict_country_city по стране.
+
+    columns:
+      - name: id
+        description: Уникальный идентификатор пользователя.
+        data_tests:
+          - not_null
+          - unique   # ReplacingMergeTree: дубли живут до слияния — тест их ловит
+
+      - name: full_name
+        description: Полное имя пользователя (first_name + ' ' + last_name).
+
+      - name: email
+        description: Адрес электронной почты пользователя.
+
+      - name: age
+        description: Возраст пользователя (от 12 до 100 — гарантируется фильтром модели).
+
+      - name: gender
+        description: Пол пользователя (1 — M, 0 — F). Допустимые исходные значения проверяются в бронзе.
+
+      - name: state
+        description: Штат / регион проживания пользователя.
+
+      - name: street_address
+        description: Улица и номер дома.
+
+      - name: postal_code
+        description: Почтовый индекс.
+
+      - name: city
+        description: >
+          Город проживания. Если в источнике было 'null', подставлен город
+          из словаря страна → город.
+        data_tests:
+          - no_string_null_values
+
+      - name: country
+        description: Страна проживания пользователя.
+
+      - name: traffic_source
+        description: Источник трафика, из которого пришёл пользователь (допустимые значения проверяются в бронзе).
+
+      - name: created_at
+        description: Дата и время регистрации пользователя.
+
+      - name: _loaded_at
+        description: Дата и время загрузки записи в серебряный слой (версия для ReplacingMergeTree).
+
+      - name: _source
+        description: Система-источник записи ('ecommerce').

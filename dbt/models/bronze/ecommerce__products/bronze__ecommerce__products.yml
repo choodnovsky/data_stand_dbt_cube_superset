@@ -1,0 +1,46 @@
+version: 2
+
+models:
+  - name: bronze__ecommerce__products
+    description: >
+      Бронзовый слой. Модель для каталога товаров.
+
+    columns:
+      - name: id
+        description: Уникальный идентификатор товара.
+        data_tests:
+          - not_null
+          - unique
+
+      - name: cost
+        description: Себестоимость товара.
+
+      - name: category
+        description: Категория товара.
+
+      - name: name
+        description: Название товара.
+
+      - name: brand
+        description: Бренд товара.
+
+      - name: retail_price
+        description: Розничная цена товара (без скидок).
+
+      - name: department
+        description: Отдел каталога (Men / Women).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Men', 'Women']
+
+      - name: sku
+        description: Складской идентификатор товара (32-символьная хеш-строка).
+
+      - name: distribution_center_id
+        description: Идентификатор распределительного центра, с которого отгружается товар.
+        data_tests:
+          - not_null
+
+      - name: _loaded_at
+        description: Дата и время загрузки записи в бронзовый слой.

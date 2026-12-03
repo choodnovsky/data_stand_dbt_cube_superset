@@ -1,0 +1,60 @@
+version: 2
+
+models:
+  - name: bronze__ecommerce__users
+    description: >
+      Бронзовый слой. Модель для таблицы пользователей.
+
+    columns:
+      - name: id
+        description: Уникальный идентификатор пользователя.
+        data_tests:
+          - not_null
+          - unique
+
+      - name: first_name
+        description: Имя пользователя.
+
+      - name: last_name
+        description: Фамилия пользователя.
+
+      - name: email
+        description: Адрес электронной почты пользователя.
+
+      - name: age
+        description: Возраст пользователя.
+
+      - name: gender
+        description: Пол пользователя (F / M).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['F', 'M']
+
+      - name: state
+        description: Штат / регион проживания пользователя.
+
+      - name: street_address
+        description: Улица и номер дома.
+
+      - name: postal_code
+        description: Почтовый индекс.
+
+      - name: city
+        description: Город проживания пользователя.
+
+      - name: country
+        description: Страна проживания пользователя.
+
+      - name: traffic_source
+        description: Источник трафика, из которого пришёл пользователь.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Search', 'Organic', 'Facebook', 'Email', 'Display']
+
+      - name: created_at
+        description: Дата и время регистрации пользователя.
+
+      - name: _loaded_at
+        description: Дата и время загрузки записи в бронзовый слой.

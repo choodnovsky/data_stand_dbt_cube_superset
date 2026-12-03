@@ -1,0 +1,62 @@
+version: 2
+
+models:
+  - name: gold__fct__sales_agg_daily
+    description: >
+      Золотой слой. Дневная витрина продаж (1 строка = 1 день), агрегат над gold__fct__sales_detail.
+      Инкрементальная модель (append): при каждом запуске пересчитываются последние 30 дней (по order_created_at),
+      старые версии дней схлопывает ReplacingMergeTree(_loaded_at) + post_hook OPTIMIZE FINAL.
+
+    columns:
+      # --- Измерения ---
+      - name: sales_date
+        description: Дата продажи = день оформления заказа (order_created_at). Гранулярность витрины.
+        data_tests:
+          - unique   # после OPTIMIZE FINAL — одна строка на день
+
+      # --- Метрики ---
+      - name: orders_count
+        description: Количество уникальных заказов за день.
+
+      - name: order_items_count
+        description: Количество позиций заказов за день.
+
+      - name: revenue
+        description: Выручка за день — сумма sale_price.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+
+      - name: total_cost
+        description: Суммарная себестоимость проданных позиций за день.
+
+      - name: total_profit
+        description: >
+          Фактическая маржа за день: сумма (sale_price − cost), то есть revenue − total_cost.
+          Учитывает скидки (каталожная profit = retail_price − cost — нет).
+
+      - name: avg_sale_price
+        description: Средняя цена продажи позиции за день.
+
+      - name: avg_profit
+        description: Средняя фактическая маржа позиции за день (sale_price − cost).
+
+      - name: avg_delivery_days
+        description: >
+          Средний срок доставки в днях — только по доставленным позициям (delivered_at IS NOT NULL).
+          Недоставленные с delivery_days = 0 не занижают среднее. NULL, если за день не доставлено ничего
+          (50 дней: редкие дни 2019 года и самый свежий день).
+
+      - name: returned_items_count
+        description: Количество возвращённых позиций среди заказов, оформленных за день.
+
+      - name: returned_revenue
+        description: Выручка по возвращённым позициям (сумма sale_price при is_returned = 1).
+
+      # --- Технические ---
+      - name: last_order_created_at
+        description: Время самого позднего заказа за день. Используется для расчёта окна инкремента.
+
+      - name: _loaded_at
+        description: Дата и время расчёта строки (версия для ReplacingMergeTree).

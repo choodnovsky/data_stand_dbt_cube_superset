@@ -1,0 +1,63 @@
+version: 2
+
+models:
+  - name: silver__ecommerce__orders
+    description: >
+      Серебряный слой. Очищенные заказы: отброшены заказы с датой создания в будущем,
+      добавлены производные поля (срок доставки, признак возврата).
+
+    columns:
+      - name: order_id
+        description: Уникальный идентификатор заказа.
+
+      - name: user_id
+        description: Идентификатор пользователя, оформившего заказ.
+        data_tests:
+          - relationships: # Должен мэтчиться со справочником пользователей
+              arguments:
+                to: ref('silver__ecommerce__users')
+                field: id
+              config:
+                # часть пользователей отфильтрована по возрасту — сироты возможны.
+                # warn: я хочу о них знать, но сборку из-за них не останавливаю
+                severity: warn
+
+      - name: status
+        description: Текущий статус заказа (допустимые значения проверяются в бронзе).
+
+      - name: created_at
+        description: Дата и время оформления заказа (не позже текущего момента).
+
+      - name: returned_at
+        description: Дата и время возврата заказа. NULL, если возврата не было.
+
+      - name: shipped_at
+        description: Дата и время отгрузки заказа. NULL, если не отгружен.
+
+      - name: delivered_at
+        description: Дата и время доставки заказа. NULL, если не доставлен.
+
+      - name: num_of_item
+        description: Количество товаров в заказе.
+
+      - name: delivery_days
+        description: Срок доставки в днях (delivered_at − shipped_at). 0, если доставки ещё не было.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+
+      - name: is_returned
+        description: Признак возврата заказа (1 — возвращён, 0 — нет).
+
+      - name: _version
+        description: >
+          Версия CDC (момент выгрузки строки в raw) — ключ версии ReplacingMergeTree:
+          после слияния / FINAL остаётся последняя версия. Не now(): при full-refresh все версии
+          вставляются одной пачкой с одинаковым now(), и «победила» бы случайная.
+
+      - name: _loaded_at
+        description: Дата и время загрузки записи в серебряный слой.
+
+      - name: _source
+        description: Система-источник записи ('ecommerce').

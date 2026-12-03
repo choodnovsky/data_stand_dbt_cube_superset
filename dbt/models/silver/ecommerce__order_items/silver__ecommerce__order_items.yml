@@ -1,0 +1,85 @@
+version: 2
+
+models:
+  - name: silver__ecommerce__order_items
+    description: >
+      Серебряный слой. Очищенные позиции заказов: отброшены записи с датой в будущем
+      и нулевой/отрицательной ценой, добавлены срок доставки и признак возврата.
+
+    columns:
+      - name: id
+        description: Уникальный идентификатор позиции заказа.
+
+
+      - name: order_id
+        description: Идентификатор заказа, к которому относится позиция.
+        data_tests:
+          - relationships: # Должен мэтчиться с таблицей с заказами
+              arguments:
+                to: ref('silver__ecommerce__orders')
+                field: order_id
+
+      - name: user_id
+        description: Идентификатор пользователя, сделавшего заказ.
+
+      - name: product_id
+        description: Идентификатор купленного товара.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('silver__ecommerce__products')
+                field: id
+              config:
+                # товары с cost <= 0 отфильтрованы в silver — сироты возможны.
+                # warn: я хочу о них знать, но сборку из-за них не останавливаю
+                severity: warn
+
+      - name: status
+        description: Текущий статус обработки позиции заказа (допустимые значения проверяются в бронзе).
+
+      - name: created_at
+        description: Дата и время создания позиции (не позже текущего момента).
+
+      - name: shipped_at
+        description: Дата и время отправки товара со склада. NULL, если не отправлен.
+        data_tests:
+          - not_before:
+              arguments:
+                other_column: created_at
+              config:
+                # В источнике created_at позиции «плавает» до +96 ч вокруг заказа → ~30% отгруженных
+                # позиций «созданы» после отгрузки (история до 2026-12-01). Генератор fresh_data.py
+                # это уже не воспроизводит. warn: аномалию видно в каждой сборке, но build не падает.
+                # Хронологию ниже по слоям строим от orders.created_at (cube, gold).
+                severity: warn
+
+      - name: delivered_at
+        description: Дата и время доставки товара. NULL, если не доставлен.
+
+      - name: returned_at
+        description: Дата и время возврата товара. NULL, если возврата не было.
+
+      - name: sale_price
+        description: Фактическая цена продажи с учётом скидок (строго больше 0 — гарантируется фильтром модели).
+
+      - name: delivery_days
+        description: Срок доставки в днях (delivered_at − shipped_at). 0, если доставки ещё не было.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+
+      - name: is_returned
+        description: Признак возврата позиции (1 — возвращена, 0 — нет).
+
+      - name: _version
+        description: >
+          Версия CDC (момент выгрузки строки в raw) — ключ версии ReplacingMergeTree:
+          после слияния / FINAL остаётся последняя версия. Не now(): при full-refresh все версии
+          вставляются одной пачкой с одинаковым now(), и «победила» бы случайная.
+
+      - name: _loaded_at
+        description: Дата и время загрузки записи в серебряный слой.
+
+      - name: _source
+        description: Система-источник записи ('ecommerce').

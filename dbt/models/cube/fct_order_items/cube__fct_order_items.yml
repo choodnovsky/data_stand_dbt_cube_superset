@@ -1,0 +1,102 @@
+version: 2
+
+models:
+  - name: cube__fct_order_items
+    description: >
+      Слой cube. Узкий факт позиций заказа для семантического слоя Cube (1 строка = 1 позиция).
+      Только ключи, даты и меры; атрибуты пользователя и товара — в dim_users / dim_products.
+      Дата события — order_created_at (created_at позиции в датасете ненадёжен).
+      Таблица пересобирается целиком при каждом запуске, сортировка по дате — под фильтры Cube по времени.
+
+    columns:
+      # --- Ключи ---
+      - name: order_item_id
+        description: Уникальный идентификатор позиции заказа. Гранулярность факта.
+        data_tests:
+          - unique
+
+      - name: order_id
+        description: Идентификатор заказа → cube__fct_orders.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('cube__fct_orders')
+                field: order_id
+
+      - name: user_id
+        description: Идентификатор пользователя → cube__dim_users.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('cube__dim_users')
+                field: user_id
+              config:
+                # часть пользователей отфильтрована в silver по возрасту — сироты возможны.
+                # warn: я хочу о них знать, но сборку из-за них не останавливаю
+                severity: warn
+
+      - name: product_id
+        description: Идентификатор товара → cube__dim_products.
+        data_tests:
+          - relationships:
+              arguments:
+                to: ref('cube__dim_products')
+                field: product_id
+              config:
+                # товары с cost <= 0 отфильтрованы в silver — сироты возможны.
+                # warn: я хочу о них знать, но сборку из-за них не останавливаю
+                severity: warn
+
+      # --- Даты ---
+      - name: order_created_at
+        description: Дата и время оформления заказа. Основное измерение времени в Cube.
+
+      - name: shipped_at
+        description: Дата и время отгрузки. NULL, если не отгружено.
+        data_tests:
+          - not_before:
+              arguments:
+                other_column: order_created_at
+
+      - name: delivered_at
+        description: Дата и время доставки. NULL, если не доставлено.
+        data_tests:
+          - not_before:
+              arguments:
+                other_column: shipped_at
+
+      - name: returned_at
+        description: Дата и время возврата. NULL, если возврата не было.
+
+      # --- Атрибуты ---
+      - name: status
+        description: Статус позиции (Complete, Cancelled, Shipped, Processing, Returned).
+
+      - name: is_returned
+        description: Признак возврата (1 — возвращена, 0 — нет).
+
+      # --- Меры ---
+      - name: sale_price
+        description: Фактическая цена продажи с учётом скидок. Основа меры revenue.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+
+      - name: cost
+        description: Себестоимость товара. 0, если товар не найден в dim_products (LEFT JOIN в ClickHouse).
+
+      - name: margin
+        description: Фактическая маржа позиции (sale_price − cost), с учётом скидок. Может быть отрицательной.
+
+      - name: delivery_days
+        description: >
+          Срок доставки в днях. NULL, если позиция не доставлена —
+          поэтому avg(delivery_days) считает только доставленные.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+
+      - name: _loaded_at
+        description: Дата и время сборки таблицы.

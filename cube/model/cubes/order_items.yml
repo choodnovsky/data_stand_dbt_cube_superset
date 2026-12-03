@@ -1,0 +1,365 @@
+cubes:
+  - name: order_items
+    sql_table: cube.fct_order_items
+    public: false             # куб — строительный блок; наружу (API, Superset) смотрят только views
+    title: Order Items
+    description: >
+      Факт продаж: 1 строка = 1 позиция заказа (товар в заказе).
+      Источник — dbt-модель cube__fct_order_items.
+
+    # Центр звезды: связи объявляются в факте, в сторону измерений.
+    joins:
+      - name: orders
+        sql: "{CUBE}.order_id = {orders.order_id}"
+        relationship: many_to_one      # много позиций → один заказ
+
+      - name: users
+        sql: "{CUBE}.user_id = {users.user_id}"
+        relationship: many_to_one      # много позиций → один пользователь
+
+      - name: products
+        sql: "{CUBE}.product_id = {products.product_id}"
+        relationship: many_to_one      # много позиций → один товар
+
+    dimensions:
+      # --- Ключи ---
+      - name: order_item_id
+        sql: order_item_id
+        type: number
+        primary_key: true
+        public: true            # ключи по умолчанию скрыты; открываем, чтобы видеть в Playground
+        title: Order Item ID
+
+      # --- Атрибуты ---
+      - name: status
+        sql: status
+        type: string
+        title: Item Status
+
+      - name: is_returned
+        sql: "{CUBE}.is_returned = 1"
+        type: boolean
+        title: Is Returned
+
+      # --- Время ---
+      - name: order_created_at
+        sql: order_created_at
+        type: time
+        title: Order Date
+
+      - name: shipped_at
+        sql: shipped_at
+        type: time
+        title: Shipped Date
+
+      - name: delivered_at
+        sql: delivered_at
+        type: time
+        title: Delivered Date
+
+      - name: returned_at
+        sql: returned_at
+        type: time
+        title: Returned Date
+
+    measures:
+      # --- Количество ---
+      - name: count
+        type: count
+        title: Items
+
+      - name: orders_count
+        sql: order_id
+        type: count_distinct
+        title: Orders
+
+      - name: buyers
+        sql: user_id
+        type: count_distinct
+        title: Buyers
+        description: >
+          Неаддитивна: покупатели за неделю ≠ сумма покупателей за дни (один человек
+          мог купить в понедельник и в пятницу). Cube считает её заново на гранулярности
+          запроса и не берёт из дневного rollup.
+
+      # --- Деньги ---
+      - name: revenue
+        sql: sale_price
+        type: sum
+        format: currency
+        title: Revenue (gross)
+        description: >
+          Сумма по всем оформленным позициям, включая отменённые и возвращённые.
+          «Сколько заказали». Для итоговой выручки — net_revenue.
+
+      # Net = только позиции, за которые деньги остались у магазина.
+      # Отменённые (денег не было) и возвращённые (деньги вернули) исключаются.
+      # Processing / Shipped / Complete считаем: заказ оплачен.
+      - name: net_revenue
+        sql: sale_price
+        type: sum
+        format: currency
+        title: Revenue (net)
+        description: Без статусов Cancelled и Returned. Главная цифра выручки.
+        filters:
+          - sql: "{CUBE}.status NOT IN ('Cancelled', 'Returned')"
+
+      # Воронка выручки (сходится до копейки):
+      #   revenue − cancelled_revenue − returned_revenue = net_revenue
+      #   net_revenue − net_cost = net_margin
+      - name: cancelled_revenue
+        sql: sale_price
+        type: sum
+        format: currency
+        title: Cancelled Revenue
+        description: Отменённые позиции — денег не было.
+        filters:
+          - sql: "{CUBE}.status = 'Cancelled'"
+
+      - name: total_cost
+        sql: cost
+        type: sum
+        format: currency
+        title: Cost (gross)
+        description: Себестоимость всех позиций, включая отменённые и возвращённые. Пара к revenue и margin.
+
+      - name: net_cost
+        sql: cost
+        type: sum
+        format: currency
+        title: Cost (net)
+        description: Себестоимость позиций, оставшихся у покупателя. Пара к net_revenue и net_margin.
+        filters:
+          - sql: "{CUBE}.status NOT IN ('Cancelled', 'Returned')"
+
+      - name: margin
+        sql: margin
+        type: sum
+        format: currency
+        title: Margin
+        description: Фактическая маржа с учётом скидок (sale_price − cost).
+
+      - name: net_margin
+        sql: margin
+        type: sum
+        format: currency
+        title: Margin (net)
+        description: Маржа без отменённых и возвращённых позиций.
+        filters:
+          - sql: "{CUBE}.status NOT IN ('Cancelled', 'Returned')"
+
+      # --- Вычисляемые (из других мер) ---
+      - name: margin_pct
+        sql: "{margin} / nullIf({revenue}, 0)"
+        type: number
+        format: percent
+        title: Margin %
+
+      - name: net_margin_pct
+        sql: "{net_margin} / nullIf({net_revenue}, 0)"
+        type: number
+        format: percent
+        title: Margin % (net)
+
+      - name: net_revenue_share
+        sql: "{net_revenue} / nullIf({revenue}, 0)"
+        type: number
+        format: percent
+        title: Net Revenue Share
+        description: Сколько оформленной выручки остаётся после отмен и возвратов.
+
+      - name: avg_check
+        sql: "{revenue} / nullIf({orders_count}, 0)"
+        type: number
+        format: currency
+        title: AOV
+        description: Выручка / количество заказов. Корректен на любой гранулярности.
+
+      - name: avg_sale_price
+        sql: sale_price
+        type: avg
+        format: currency
+        title: Avg Item Price
+
+      # --- Возвраты (меры с фильтром) ---
+      - name: returned_count
+        type: count
+        filters:
+          - sql: "{CUBE}.is_returned = 1"
+        title: Returned Items
+
+      - name: returned_revenue
+        sql: sale_price
+        type: sum
+        filters:
+          - sql: "{CUBE}.is_returned = 1"
+        format: currency
+        title: Returned Revenue
+
+      - name: return_rate
+        # 1.0 * — обязательно: count / count в Cube Store (rollup) — целочисленное деление → 0
+        sql: "1.0 * {returned_count} / nullIf({count}, 0)"
+        type: number
+        format: percent
+        title: Return Rate
+
+      # Кумулятив и скользящие окна здесь НЕ считаем: rolling_window Cube строит через ряд дат +
+      # non-equi JOIN, ClickHouse 24.8 его не выполняет, работает только из rollup — любое поле вне
+      # rollup (brand, product) давало 400. Накопление — в Superset: Advanced analytics → Cumulative sum.
+
+      # --- Доставка ---
+      - name: avg_delivery_days
+        sql: delivery_days
+        type: avg
+        title: Avg Delivery Days
+        description: Только доставленные позиции (у недоставленных delivery_days = NULL).
+
+      # ================= КОГОРТЫ ПОКУПАТЕЛЕЙ (ритейл) =================
+      # День 0 = первая покупка (users.first_order_at). Горизонт N — дни после неё.
+      # Покупка (активность) = заказ не Cancelled. Деньги/заказы — net (без Cancelled и Returned).
+      # Матурити во всех мерах: прожили >= N дней после первой покупки на дату среза.
+      #   retention_dN        — купил РОВНО на день N (D0 = 100%)
+      #   retention_window_dN — купил СНОВА в дни 1…N
+      #   arpu_dN             — накопленная net-выручка на покупателя за 0…N (LTV)
+      #   avg_check_dN        — net-выручка / net-заказы за 0…N
+      #   return_rate_dN      — возвращённые позиции / купленные позиции за 0…N
+      # count_distinct считается на гранулярности запроса: недельная когорта — уникальные за неделю.
+      {%- for h in [0, 1, 3, 7, 14, 30, 60, 90, 180, 365] %}
+
+      - name: returned_d{{ h }}
+        sql: user_id
+        type: count_distinct
+        title: "Returned Buyers D{{ h }}"
+        filters:
+          - sql: "{CUBE}.status != 'Cancelled'"
+          - sql: "dateDiff('day', toDate({users.first_order_at}), toDate({CUBE}.order_created_at)) = {{ h }}"
+          - sql: "toDate({users.first_order_at}) + {{ h }} <= (SELECT max(toDate(order_created_at)) FROM cube.fct_order_items)"
+
+      - name: retention_d{{ h }}
+        sql: "1.0 * {returned_d{{ h }}} / nullIf({users.cohort_size_d{{ h }}}, 0)"
+        type: number
+        format: percent
+        title: "Retention D{{ h }}"
+      {%- if h > 0 %}
+      - name: returned_window_d{{ h }}
+        sql: user_id
+        type: count_distinct
+        title: "Returned Buyers D1–D{{ h }}"
+        filters:
+          - sql: "{CUBE}.status != 'Cancelled'"
+          - sql: "dateDiff('day', toDate({users.first_order_at}), toDate({CUBE}.order_created_at)) BETWEEN 1 AND {{ h }}"
+          - sql: "toDate({users.first_order_at}) + {{ h }} <= (SELECT max(toDate(order_created_at)) FROM cube.fct_order_items)"
+
+      - name: retention_window_d{{ h }}
+        sql: "1.0 * {returned_window_d{{ h }}} / nullIf({users.cohort_size_d{{ h }}}, 0)"
+        type: number
+        format: percent
+        title: "Window Retention D{{ h }}"
+      {%- endif %}
+
+      - name: revenue_d{{ h }}
+        sql: sale_price
+        type: sum
+        format: currency
+        title: "Revenue D{{ h }}"
+        filters:
+          - sql: "{CUBE}.status NOT IN ('Cancelled', 'Returned')"
+          - sql: "dateDiff('day', toDate({users.first_order_at}), toDate({CUBE}.order_created_at)) BETWEEN 0 AND {{ h }}"
+          - sql: "toDate({users.first_order_at}) + {{ h }} <= (SELECT max(toDate(order_created_at)) FROM cube.fct_order_items)"
+
+      - name: arpu_d{{ h }}
+        sql: "coalesce({revenue_d{{ h }}}, 0) / nullIf({users.cohort_size_d{{ h }}}, 0)"
+        type: number
+        format: currency
+        title: "ARPU D{{ h }}"
+        description: "Накопленная net-выручка на покупателя когорты за 0…{{ h }} дн. (LTV)."
+
+      - name: orders_d{{ h }}
+        sql: order_id
+        type: count_distinct
+        title: "Orders D{{ h }}"
+        filters:
+          - sql: "{CUBE}.status NOT IN ('Cancelled', 'Returned')"
+          - sql: "dateDiff('day', toDate({users.first_order_at}), toDate({CUBE}.order_created_at)) BETWEEN 0 AND {{ h }}"
+          - sql: "toDate({users.first_order_at}) + {{ h }} <= (SELECT max(toDate(order_created_at)) FROM cube.fct_order_items)"
+
+      - name: avg_check_d{{ h }}
+        sql: "coalesce({revenue_d{{ h }}}, 0) / nullIf({orders_d{{ h }}}, 0)"
+        type: number
+        format: currency
+        title: "AOV D{{ h }}"
+
+      - name: items_d{{ h }}
+        type: count
+        title: "Items D{{ h }}"
+        filters:
+          - sql: "{CUBE}.status != 'Cancelled'"
+          - sql: "dateDiff('day', toDate({users.first_order_at}), toDate({CUBE}.order_created_at)) BETWEEN 0 AND {{ h }}"
+          - sql: "toDate({users.first_order_at}) + {{ h }} <= (SELECT max(toDate(order_created_at)) FROM cube.fct_order_items)"
+
+      - name: returned_items_d{{ h }}
+        type: count
+        title: "Returned Items D{{ h }}"
+        filters:
+          - sql: "{CUBE}.status = 'Returned'"
+          - sql: "dateDiff('day', toDate({users.first_order_at}), toDate({CUBE}.order_created_at)) BETWEEN 0 AND {{ h }}"
+          - sql: "toDate({users.first_order_at}) + {{ h }} <= (SELECT max(toDate(order_created_at)) FROM cube.fct_order_items)"
+
+      - name: return_rate_d{{ h }}
+        sql: "1.0 * {returned_items_d{{ h }}} / nullIf({items_d{{ h }}}, 0)"
+        type: number
+        format: percent
+        title: "Return Rate D{{ h }}"
+      {%- endfor %}
+
+    # Кэш агрегатов (хранится в Cube Store, не в ClickHouse).
+    # Cube сам строит его, обновляет и подставляет в подходящие запросы — в т.ч. через views.
+    pre_aggregations:
+      - name: sales_daily
+        type: rollup
+        external: true                   # хранить в Cube Store; в самом ClickHouse rollup требует indexes
+        # только аддитивные меры: их можно досуммировать из дней в месяцы/годы.
+        # margin_pct и return_rate (type: number) считаются поверх них — тоже покрыты.
+        measures:
+          - count
+          - revenue
+          - net_revenue
+          - total_cost
+          - margin
+          - net_margin
+          - returned_count
+          - returned_revenue
+          - cancelled_revenue
+          - net_cost
+        dimensions:
+          - status
+          - products.department
+          - products.category
+          - users.country
+          - users.age_group
+          - users.traffic_source
+        time_dimension: order_created_at
+        granularity: day
+        partition_granularity: year      # отдельная партиция на год — обновляются только свежие
+        # Диапазон партиций — явно. По умолчанию Cube берёт min/max(order_created_at) из данных и кэширует
+        # его отдельно от refresh_key, поэтому партиция нового года может не появиться вовремя.
+        # now(): партиция текущего года существует всегда, её содержимое обновляет refresh_key.
+        build_range_start:
+          sql: SELECT toDateTime('2019-01-01 00:00:00')
+        build_range_end:
+          sql: SELECT now()
+        # Адаптер ClickHouse требует хотя бы один индекс у любой pre-aggregation.
+        # В Cube Store индекс = сортировка rollup-таблицы: быстрые фильтры по этим полям.
+        indexes:
+          - name: by_department_country
+            columns:
+              - products.department
+              - users.country
+        # Пересобирать, когда пришли новые данные, а не по таймеру:
+        # Cube каждые 10 мин выполняет этот SQL и сравнивает результат с прошлым.
+        # Изменился (dbt пересобрал факт) → перестраивает партиции rollup.
+        # Таймер (every: 1 hour) обновлял не все партиции: после догрузки
+        # старая партиция 2024 осталась с данными по 2024-01-21.
+        refresh_key:
+          sql: SELECT max(_loaded_at), count() FROM cube.fct_order_items
+          every: 10 minute

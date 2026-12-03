@@ -1,0 +1,158 @@
+version: 2
+
+models:
+  - name: gold__fct__sales_detail
+    description: >
+      Золотой слой. Детальный факт продаж на уровне позиции заказа (1 строка = 1 order_item).
+      Позиции обогащены атрибутами заказа, товара и пользователя через LEFT JOIN к серебру.
+      Инкрементальная модель (append): при каждом запуске перегружаются последние 30 дней по order_created_at,
+      дубли схлопывает ReplacingMergeTree(_loaded_at) + post_hook OPTIMIZE FINAL.
+      Источник для семантического слоя (Cube) и витрины gold__fct__sales_agg_daily.
+
+    columns:
+      # --- Ключи ---
+      - name: order_item_id
+        description: Уникальный идентификатор позиции заказа. Гранулярность факта.
+        data_tests:
+          - unique   # после OPTIMIZE FINAL дублей быть не должно
+
+      - name: order_id
+        description: Идентификатор заказа.
+
+      - name: user_id
+        description: Идентификатор пользователя, сделавшего заказ.
+
+      - name: product_id
+        description: Идентификатор купленного товара.
+
+      # --- Позиция заказа ---
+      - name: order_item_status
+        description: Статус позиции заказа (Complete, Cancelled, Shipped, Processing, Returned).
+
+      - name: order_item_created_at
+        description: >
+          Дата и время создания позиции (добавление в корзину). Только для справки:
+          в истории источника «плавает» от −4 до +96 ч вокруг order_created_at и бывает позже отгрузки.
+          Для дат и хронологии — order_created_at.
+
+      - name: order_item_shipped_at
+        description: Дата и время отправки позиции со склада. NULL, если не отправлена.
+        data_tests:
+          # Сравниваем с order_created_at, а не order_item_created_at: в датасете created_at позиции
+          # «плавает» на ±несколько дней вокруг заказа (~30% позиций «отгружены раньше создания»),
+          # а время отгрузки позиции всегда равно времени отгрузки заказа.
+          - not_before:   # хронология: отгрузка не раньше оформления заказа
+              arguments:
+                other_column: order_created_at
+
+      - name: order_item_delivered_at
+        description: Дата и время доставки позиции. NULL, если не доставлена.
+        data_tests:
+          - not_before:   # хронология: order_item_delivered_at не раньше order_item_shipped_at
+              arguments:
+                other_column: order_item_shipped_at
+
+      - name: order_item_returned_at
+        description: Дата и время возврата позиции. NULL, если возврата не было.
+        data_tests:
+          - not_before:   # хронология: order_item_returned_at не раньше order_item_delivered_at
+              arguments:
+                other_column: order_item_delivered_at
+
+      - name: sale_price
+        description: Фактическая цена продажи позиции с учётом скидок.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+
+      - name: delivery_days
+        description: Срок доставки позиции в днях. 0, если доставки ещё не было.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+
+      - name: is_returned
+        description: Признак возврата позиции (1 — возвращена, 0 — нет).
+
+      # --- Заказ ---
+      - name: order_status
+        description: Статус заказа целиком.
+
+      - name: order_created_at
+        description: Дата и время оформления заказа. Дата события продажи, ключ партиционирования и инкремента.
+
+      - name: order_shipped_at
+        description: Дата и время отгрузки заказа. NULL, если не отгружен.
+
+      - name: order_delivered_at
+        description: Дата и время доставки заказа. NULL, если не доставлен.
+
+      - name: order_returned_at
+        description: Дата и время возврата заказа. NULL, если возврата не было.
+
+      - name: num_of_item
+        description: Количество товаров в заказе.
+
+      # --- Товар ---
+      - name: cost
+        description: Себестоимость товара.
+
+      - name: retail_price
+        description: Розничная цена товара (без скидок).
+
+      - name: profit
+        description: >
+          Маржа товара по каталогу (retail_price − cost), а не по факту продажи.
+          Фактическая маржа позиции = sale_price − cost.
+
+      - name: category
+        description: Категория товара.
+
+      - name: product_name
+        description: Название товара.
+
+      - name: brand
+        description: Бренд товара.
+
+      - name: department
+        description: Отдел каталога (1 — Men, 0 — Women, NULL — неизвестный отдел).
+
+      - name: sku
+        description: Складской идентификатор товара.
+
+      - name: distribution_center_name
+        description: Название распределительного центра, с которого отгружается товар.
+
+      # --- Пользователь ---
+      - name: user_full_name
+        description: Полное имя пользователя.
+
+      - name: email
+        description: Адрес электронной почты пользователя.
+
+      - name: age
+        description: Возраст пользователя.
+
+      - name: gender
+        description: Пол пользователя (1 — M, 0 — F).
+
+      - name: state
+        description: Штат / регион проживания пользователя.
+
+      - name: city
+        description: Город проживания пользователя.
+
+      - name: country
+        description: Страна проживания пользователя.
+
+      - name: traffic_source
+        description: Источник трафика, из которого пришёл пользователь.
+
+      - name: user_created_at
+        description: Дата и время регистрации пользователя.
+
+      # --- Технические ---
+      - name: _loaded_at
+        description: Дата и время загрузки записи в золотой слой (версия для ReplacingMergeTree).

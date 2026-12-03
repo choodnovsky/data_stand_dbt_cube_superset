@@ -1,0 +1,70 @@
+version: 2
+
+models:
+  - name: cube__dim_users
+    description: >
+      Слой cube. Измерение «Пользователь» (view поверх silver с FINAL — без дублей, всегда актуально).
+      Коды перекодированы обратно в читаемые значения для Superset.
+
+    columns:
+      - name: user_id
+        description: Уникальный идентификатор пользователя. Ключ измерения.
+        data_tests:
+          - unique
+
+      - name: full_name
+        description: Полное имя пользователя.
+
+      - name: email
+        description: Адрес электронной почты.
+
+      - name: age
+        description: Возраст пользователя (12–100).
+
+      - name: age_group
+        description: Возрастная группа (12-17, 18-24, 25-34, 35-44, 45-54, 55-64, 65+).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['12-17', '18-24', '25-34', '35-44', '45-54', '55-64', '65+']
+
+      - name: gender
+        description: Пол пользователя (M / F).
+
+      - name: country
+        description: Страна проживания.
+
+      - name: state
+        description: Штат / регион проживания.
+
+      - name: city
+        description: Город проживания.
+        data_tests:
+          - no_string_null_values
+
+      - name: postal_code
+        description: Почтовый индекс.
+
+      - name: traffic_source
+        description: Источник трафика (Search, Organic, Facebook, Email, Display).
+
+      - name: user_created_at
+        description: Дата и время регистрации пользователя.
+
+      - name: first_order_at
+        description: >
+          Дата и время первой покупки (первый заказ не в статусе Cancelled).
+          NULL — пользователь ещё ничего не купил. «День 0» для retention по когортам покупателей.
+        data_tests:
+          - not_before:
+              arguments:
+                other_column: user_created_at
+
+      - name: last_order_at
+        description: >
+          Дата и время последней покупки (заказ не в статусе Cancelled). NULL — не покупал.
+          Основа чёрна: нет покупок дольше 90 дней.
+        data_tests:
+          - not_before:
+              arguments:
+                other_column: first_order_at

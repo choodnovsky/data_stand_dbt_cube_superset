@@ -1,0 +1,81 @@
+cubes:
+  - name: orders
+    sql_table: cube.fct_orders
+    public: false             # куб — строительный блок; наружу (API, Superset) смотрят только views
+    title: Orders
+    description: >
+      Факт заказов: 1 строка = 1 заказ.
+      Источник — dbt-модель cube__fct_orders.
+      Для позиций (order_items) выступает измерением: у позиции ровно один заказ.
+
+    joins:
+      - name: users
+        sql: "{CUBE}.user_id = {users.user_id}"
+        relationship: many_to_one      # много заказов → один пользователь
+
+    dimensions:
+      # --- Ключи ---
+      - name: order_id
+        sql: order_id
+        type: number
+        primary_key: true
+        public: true
+        title: Order ID
+
+      # --- Атрибуты ---
+      - name: status
+        sql: status
+        type: string
+        title: Order Status
+
+      - name: is_returned
+        sql: "{CUBE}.is_returned = 1"
+        type: boolean
+        title: Is Returned
+
+      - name: num_of_item
+        sql: num_of_item
+        type: number
+        title: Items in Order
+
+      # --- Время ---
+      - name: order_created_at
+        sql: order_created_at
+        type: time
+        title: Order Date
+
+      - name: shipped_at
+        sql: shipped_at
+        type: time
+        title: Shipped Date
+
+      - name: delivered_at
+        sql: delivered_at
+        type: time
+        title: Delivered Date
+
+    measures:
+      - name: count
+        type: count
+        title: Orders
+
+      - name: total_items
+        sql: num_of_item
+        type: sum
+        title: Items
+
+      - name: avg_items_per_order
+        sql: num_of_item
+        type: avg
+        title: Avg Items per Order
+
+      - name: returned_count
+        type: count
+        filters:
+          - sql: "{CUBE}.is_returned = 1"
+        title: Returned Orders
+
+      - name: avg_delivery_days
+        sql: delivery_days
+        type: avg
+        title: Avg Delivery Days

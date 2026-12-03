@@ -1,0 +1,54 @@
+version: 2
+
+models:
+  - name: bronze__ecommerce__orders
+    description: >
+      Бронзовый слой. Модель для таблицы заказов.
+
+    data_tests:
+      - unique:
+          arguments:
+            column_name: "(order_id, _version)"
+
+    columns:
+      - name: order_id
+        description: Идентификатор (повторяется в версиях CDC).
+        data_tests:
+          - not_null
+
+      - name: user_id
+        description: Идентификатор пользователя.
+        data_tests:
+          - not_null
+
+      - name: status
+        description: Текущий статус заказа.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Complete', 'Cancelled', 'Shipped', 'Processing', 'Returned']
+
+      - name: created_at
+        data_tests:
+          - not_null
+        description: Дата и время оформления заказа.
+
+      - name: returned_at
+        description: Дата и время возврата заказа.
+
+      - name: shipped_at
+        description: Дата и время отгрузки заказа.
+
+      - name: delivered_at
+        description: Дата и время доставки заказа.
+
+      - name: num_of_item
+        description: Количество товаров в заказе.
+
+      - name: _version
+        description: >
+          Версия строки CDC — момент выгрузки в raw (raw._loaded_at). Одна сущность может
+          иметь несколько версий (смена статуса); silver оставляет последнюю.
+
+      - name: _loaded_at
+        description: Дата и время загрузки записи в бронзовый слой.

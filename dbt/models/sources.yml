@@ -1,0 +1,146 @@
+version: 2
+
+sources:
+  - name: ecommerce_raw
+    description: "Сырой слой хранилища. Данные интернет-магазина, загруженные из файлов Hugging Face."
+    database: raw # Имя базы данных (схемы) в ClickHouse
+
+    tables:
+      - name: ecommerce__users
+        description: "Сырой слой. Пользователи ecommerce."
+        columns:
+          - name: id
+            description: Уникальный идентификатор пользователя.
+            data_tests:
+              - not_null
+              - unique
+          - name: first_name
+            description: Имя пользователя.
+          - name: last_name
+            description: Фамилия пользователя.
+          - name: email
+            description: Адрес электронной почты пользователя.
+          - name: age
+            description: Возраст пользователя.
+          - name: gender
+            description: Пол пользователя (F / M).
+          - name: state
+            description: Штат / регион проживания пользователя.
+          - name: street_address
+            description: Улица и номер дома.
+          - name: postal_code
+            description: Почтовый индекс.
+          - name: city
+            description: Город проживания пользователя.
+          - name: country
+            description: Страна проживания пользователя.
+          - name: traffic_source
+            description: Источник трафика, из которого пришёл пользователь.
+          - name: created_at
+            description: Дата и время регистрации пользователя.
+          - name: _loaded_at
+            description: Дата и время загрузки записи в raw (DEFAULT now()).
+
+      - name: ecommerce__orders
+        description: >
+          Сырой слой. Заказы ecommerce — журнал изменений (CDC): при смене статуса
+          дописывается новая версия строки, версия = _loaded_at. Уникальна пара (order_id, _loaded_at).
+        data_tests:
+          - unique:
+              arguments:
+                column_name: "(order_id, _loaded_at)"
+        columns:
+          - name: order_id
+            description: Идентификатор заказа (повторяется в версиях).
+            data_tests:
+              - not_null
+          - name: user_id
+            description: Идентификатор пользователя, оформившего заказ.
+          - name: status
+            description: Текущий статус заказа.
+          - name: created_at
+            description: Дата и время оформления заказа (UTC).
+          - name: returned_at
+            description: Дата и время возврата заказа. Пусто, если возврата не было.
+          - name: shipped_at
+            description: Дата и время отгрузки заказа. Пусто, если не отгружен.
+          - name: delivered_at
+            description: Дата и время доставки заказа. Пусто, если не доставлен.
+          - name: num_of_item
+            description: Количество товаров в заказе.
+          - name: _loaded_at
+            description: Дата и время загрузки записи в raw (DEFAULT now()). Версия строки в журнале CDC.
+
+      - name: ecommerce__distribution_centers
+        description: "Сырой слой. Распределительные центры и склады, с которых осуществляется отгрузка товаров."
+        columns:
+          - name: id
+            description: Уникальный идентификатор распределительного центра.
+            data_tests:
+              - not_null
+              - unique
+          - name: name
+            description: Название распределительного центра (город и штат).
+          - name: _loaded_at
+            description: Дата и время загрузки записи в raw (DEFAULT now()).
+
+      - name: ecommerce__order_items
+        description: >
+          Сырой слой. Позиции заказов — журнал изменений (CDC), как и заказы:
+          новая версия строки при смене статуса. Уникальна пара (id, _loaded_at).
+        data_tests:
+          - unique:
+              arguments:
+                column_name: "(id, _loaded_at)"
+        columns:
+          - name: id
+            description: Идентификатор позиции заказа (повторяется в версиях).
+            data_tests:
+              - not_null
+          - name: order_id
+            description: Идентификатор заказа, к которому относится элемент.
+          - name: user_id
+            description: Идентификатор пользователя, сделавшего заказ.
+          - name: product_id
+            description: Идентификатор купленного товара.
+          - name: status
+            description: Текущий статус обработки элемента заказа.
+          - name: created_at
+            description: Дата и время создания записи / добавления товара в корзину (UTC).
+          - name: shipped_at
+            description: Дата и время отправки товара со склада. Пусто, если не отправлен.
+          - name: delivered_at
+            description: Дата и время доставки товара. Пусто, если не доставлен.
+          - name: returned_at
+            description: Дата и время возврата товара. Пусто, если возврата не было.
+          - name: sale_price
+            description: Фактическая цена продажи товара с учётом скидок.
+          - name: _loaded_at
+            description: Дата и время загрузки записи в raw (DEFAULT now()).
+
+      - name: ecommerce__products
+        description: "Сырой слой. Каталог товаров."
+        columns:
+          - name: id
+            description: Уникальный идентификатор товара.
+            data_tests:
+              - not_null
+              - unique
+          - name: cost
+            description: Себестоимость товара.
+          - name: category
+            description: Категория товара.
+          - name: name
+            description: Название товара.
+          - name: brand
+            description: Бренд товара.
+          - name: retail_price
+            description: Розничная цена товара (без скидок).
+          - name: department
+            description: Отдел каталога (Men / Women).
+          - name: sku
+            description: Складской идентификатор товара (32-символьная хеш-строка).
+          - name: distribution_center_id
+            description: Идентификатор распределительного центра, с которого отгружается товар.
+          - name: _loaded_at
+            description: Дата и время загрузки записи в raw (DEFAULT now()).

@@ -1,0 +1,45 @@
+version: 2
+
+models:
+  - name: cube__dim_products
+    description: >
+      Слой cube. Измерение «Товар» (view поверх silver с FINAL — без дублей, всегда актуально).
+      Отдел перекодирован обратно в читаемое значение для Superset.
+
+    columns:
+      - name: product_id
+        description: Уникальный идентификатор товара. Ключ измерения.
+        data_tests:
+          - unique
+
+      - name: product_name
+        description: Название товара.
+
+      - name: brand
+        description: Бренд товара.
+
+      - name: category
+        description: Категория товара.
+
+      - name: department
+        description: Отдел каталога (Men / Women / Unknown — новый отдел, не учтённый в silver).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Men', 'Women']
+              config:
+                # Unknown = новый отдел, которого нет в multiIf в silver.
+                # warn: я хочу о них знать, но сборку из-за них не останавливаю
+                severity: warn
+
+      - name: sku
+        description: Складской идентификатор товара.
+
+      - name: cost
+        description: Себестоимость товара.
+
+      - name: retail_price
+        description: Розничная цена товара (без скидок).
+
+      - name: distribution_center_name
+        description: Распределительный центр, с которого отгружается товар.

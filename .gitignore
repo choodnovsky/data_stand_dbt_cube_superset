@@ -1,0 +1,26 @@
+# секреты
+.env
+
+# окружения и IDE
+.venv/
+.idea/
+.DS_Store
+
+# артефакты dbt
+dbt/target/
+dbt/dbt_packages/
+dbt/logs/
+dbt/.user.yml
+logs/
+
+# Cube (локальное хранилище dev mode)
+cube/.cubestore/
+
+cube/.env
+
+# исходные выгрузки (большие)
+data/*.csv
+data/**/*.csv
+
+# бэкапы метаданных Superset (SQLite)
+superset/backup/

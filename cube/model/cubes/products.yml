@@ -1,0 +1,67 @@
+cubes:
+  - name: products
+    sql_table: cube.dim_products
+    public: false             # куб — строительный блок; наружу (API, Superset) смотрят только views
+    title: Products
+    description: >
+      Измерение «Товар»: 1 строка = 1 товар каталога.
+      Источник — dbt-модель cube__dim_products (view поверх silver).
+      Распределительный центр уже денормализован в товар — звезда, а не снежинка.
+
+    dimensions:
+      # --- Ключ ---
+      - name: product_id
+        sql: product_id
+        type: number
+        primary_key: true
+        public: true
+        title: Product ID
+
+      # --- Каталог ---
+      - name: product_name
+        sql: product_name
+        type: string
+        title: Product
+
+      - name: brand
+        sql: brand
+        type: string
+        title: Brand
+
+      - name: category
+        sql: category
+        type: string
+        title: Category
+
+      - name: department
+        sql: department
+        type: string
+        title: Department
+
+      - name: sku
+        sql: sku
+        type: string
+        title: SKU
+
+      # --- Логистика ---
+      - name: distribution_center_name
+        sql: distribution_center_name
+        type: string
+        title: Distribution Center
+
+      # --- Цены как атрибуты (для фильтров и группировок, не для суммирования) ---
+      - name: retail_price
+        sql: retail_price
+        type: number
+        title: Retail Price
+
+    measures:
+      - name: count
+        type: count
+        title: Products
+
+      - name: avg_retail_price
+        sql: retail_price
+        type: avg
+        format: currency
+        title: Avg Retail Price

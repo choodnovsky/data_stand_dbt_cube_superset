@@ -1,0 +1,33 @@
+views:
+  - name: orders_overview
+    title: Orders Overview
+    description: >
+      Витрина заказов для BI: 1 строка = 1 заказ.
+      Корень — orders; поля пользователя подтягиваются через заказ.
+      Для мер уровня заказа (количество заказов, товаров в заказе) без разрезов по товару.
+
+    cubes:
+      # --- Корень: заказы ---
+      - join_path: orders
+        includes:
+          - order_created_at
+          - shipped_at
+          - delivered_at
+          - status
+          - is_returned
+
+          - count
+          - total_items
+          - avg_items_per_order
+          - returned_count
+          - avg_delivery_days
+
+      # --- Пользователь (через заказ) ---
+      - join_path: orders.users
+        includes:
+          - gender
+          - age_group
+          - country
+          - state
+          - city
+          - traffic_source

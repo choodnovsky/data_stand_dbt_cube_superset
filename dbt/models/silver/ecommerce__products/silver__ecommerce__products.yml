@@ -1,0 +1,61 @@
+version: 2
+
+models:
+  - name: silver__ecommerce__products
+    description: >
+      Серебряный слой. Очищенный каталог товаров: отброшены товары с нулевой себестоимостью,
+      добавлены маржа, название распределительного центра (из словаря) и числовой код отдела.
+
+    columns:
+      - name: id
+        description: Уникальный идентификатор товара.
+
+      - name: cost
+        description: Себестоимость товара (строго больше 0 — гарантируется фильтром модели).
+
+      - name: category
+        description: Категория товара.
+
+      - name: name
+        description: Название товара.
+
+      - name: brand
+        description: Бренд товара.
+
+      - name: retail_price
+        description: Розничная цена товара (без скидок).
+
+      - name: sku
+        description: Складской идентификатор товара (32-символьная хеш-строка).
+        data_tests:
+          - is_valid_sku_length
+
+      - name: profit
+        description: Маржа с единицы товара (retail_price − cost). Не может быть отрицательной.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+
+      - name: distribution_center_name
+        description: >
+          Название распределительного центра, подтянутое из словаря
+          silver.ecommerce__dict_distribution_centers по distribution_center_id.
+          Пустая строка, если ключ не найден в словаре.
+
+      - name: department
+        description: >
+          Отдел каталога (1 — Men, 0 — Women). NULL — новый отдел, которого нет в multiIf:
+          сигнал дописать модель.
+        data_tests:
+          - not_null:
+              config:
+                # NULL = новый отдел, которого нет в multiIf.
+                # warn: я хочу о них знать, но сборку из-за них не останавливаю
+                severity: warn
+
+      - name: _loaded_at
+        description: Дата и время загрузки записи в серебряный слой (версия для ReplacingMergeTree).
+
+      - name: _source
+        description: Система-источник записи ('ecommerce').

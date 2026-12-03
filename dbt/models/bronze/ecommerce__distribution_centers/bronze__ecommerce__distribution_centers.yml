@@ -1,0 +1,22 @@
+version: 2
+
+models:
+  - name: bronze__ecommerce__distribution_centers
+    description: >
+      Бронзовый слой. Модель для справочника распределительных центров (складов),
+      с которых осуществляется отгрузка товаров.
+
+    columns:
+      - name: id
+        description: Уникальный идентификатор распределительного центра.
+        data_tests:
+          - not_null
+          - unique
+
+      - name: name
+        description: Название распределительного центра (город и штат).
+        data_tests:
+          - not_null
+
+      - name: _loaded_at
+        description: Дата и время загрузки записи в бронзовый слой.

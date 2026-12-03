@@ -1,0 +1,28 @@
+name: 'clickhouse_project'
+version: '1.0.0'
+
+profile: 'clickhouse_project'
+
+model-paths: ["models"]
+analysis-paths: ["analyses"]
+test-paths: ["tests"]
+seed-paths: ["seeds"]
+macro-paths: ["macros"]
+snapshot-paths: ["snapshots"]
+
+clean-targets:
+  - "target"
+  - "dbt_packages"
+
+on-run-start:
+  - "{{ create_audit_log() }}"
+
+models:
+  clickhouse_project:
+    silver:
+      dicts:
+        +tags: ['dict']
+
+seeds:                 # Настройки для объектов, создаваемых командой dbt seed
+  clickhouse_project:  # Имя проекта, указанное в dbt_project.yml
+    +schema: seeds     # Создавать все таблицы из seeds в базе данных seeds

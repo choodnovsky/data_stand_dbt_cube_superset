@@ -1,0 +1,43 @@
+views:
+  - name: cohorts
+    title: Buyer Cohorts
+    description: >
+      Ритейл-когорты: день 0 = ПЕРВАЯ ПОКУПКА пользователя (cohort_date).
+      Все метрики считаются от этого дня, со знаменателем «покупатели когорты,
+      прожившие >= N дней» (матурити). Группировать по cohort_date: день/неделя/месяц —
+      уникальные считаются на выбранной гранулярности.
+
+    cubes:
+      # --- Пользователи: дата когорты, разрезы, знаменатели, чёрн ---
+      - join_path: users
+        includes:
+          - name: first_order_at
+            alias: cohort_date
+          - name: user_created_at
+            alias: registration_date
+          - last_order_at
+          - country
+          - age_group
+          - gender
+          - traffic_source
+          - cohort_size        # ёмкость: купившие в день 0 (знаменатели dN — служебные, в кубе)
+          - churn_base
+          - churned
+          - churn_rate
+
+      # --- Покупки: retention, деньги, чек, возвраты ---
+      - join_path: users.order_items
+        includes:
+          {%- for h in [0, 1, 3, 7, 14, 30, 60, 90, 180, 365] %}
+          - returned_d{{ h }}
+          - retention_d{{ h }}
+          {%- if h > 0 %}
+          - returned_window_d{{ h }}
+          - retention_window_d{{ h }}
+          {%- endif %}
+          - revenue_d{{ h }}
+          - arpu_d{{ h }}
+          - orders_d{{ h }}
+          - avg_check_d{{ h }}
+          - return_rate_d{{ h }}
+          {%- endfor %}
