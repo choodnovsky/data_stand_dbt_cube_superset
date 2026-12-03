@@ -229,7 +229,7 @@ cubes:
       - name: returned_d{{ h }}
         sql: user_id
         type: count_distinct
-        title: "Returned Buyers D{{ h }}"
+        title: "Returned Buyers D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }}"
         filters:
           - sql: "{CUBE}.status != 'Cancelled'"
           - sql: "dateDiff('day', toDate({users.first_order_at}), toDate({CUBE}.order_created_at)) = {{ h }}"
@@ -239,12 +239,12 @@ cubes:
         sql: "1.0 * {returned_d{{ h }}} / nullIf({users.cohort_size_d{{ h }}}, 0)"
         type: number
         format: percent
-        title: "Retention D{{ h }}"
+        title: "Retention D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }}"
       {%- if h > 0 %}
       - name: returned_window_d{{ h }}
         sql: user_id
         type: count_distinct
-        title: "Returned Buyers D1–D{{ h }}"
+        title: "Returned Buyers D001–D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }}"
         filters:
           - sql: "{CUBE}.status != 'Cancelled'"
           - sql: "dateDiff('day', toDate({users.first_order_at}), toDate({CUBE}.order_created_at)) BETWEEN 1 AND {{ h }}"
@@ -254,14 +254,14 @@ cubes:
         sql: "1.0 * {returned_window_d{{ h }}} / nullIf({users.cohort_size_d{{ h }}}, 0)"
         type: number
         format: percent
-        title: "Window Retention D{{ h }}"
+        title: "Window Retention D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }}"
       {%- endif %}
 
       - name: revenue_d{{ h }}
         sql: sale_price
         type: sum
         format: currency
-        title: "Revenue D{{ h }}"
+        title: "Revenue D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }}"
         filters:
           - sql: "{CUBE}.status NOT IN ('Cancelled', 'Returned')"
           - sql: "dateDiff('day', toDate({users.first_order_at}), toDate({CUBE}.order_created_at)) BETWEEN 0 AND {{ h }}"
@@ -271,13 +271,13 @@ cubes:
         sql: "coalesce({revenue_d{{ h }}}, 0) / nullIf({users.cohort_size_d{{ h }}}, 0)"
         type: number
         format: currency
-        title: "ARPU D{{ h }}"
+        title: "ARPU D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }}"
         description: "Накопленная net-выручка на покупателя когорты за 0…{{ h }} дн. (LTV)."
 
       - name: orders_d{{ h }}
         sql: order_id
         type: count_distinct
-        title: "Orders D{{ h }}"
+        title: "Orders D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }}"
         filters:
           - sql: "{CUBE}.status NOT IN ('Cancelled', 'Returned')"
           - sql: "dateDiff('day', toDate({users.first_order_at}), toDate({CUBE}.order_created_at)) BETWEEN 0 AND {{ h }}"
@@ -287,11 +287,11 @@ cubes:
         sql: "coalesce({revenue_d{{ h }}}, 0) / nullIf({orders_d{{ h }}}, 0)"
         type: number
         format: currency
-        title: "AOV D{{ h }}"
+        title: "AOV D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }}"
 
       - name: items_d{{ h }}
         type: count
-        title: "Items D{{ h }}"
+        title: "Items D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }}"
         filters:
           - sql: "{CUBE}.status != 'Cancelled'"
           - sql: "dateDiff('day', toDate({users.first_order_at}), toDate({CUBE}.order_created_at)) BETWEEN 0 AND {{ h }}"
@@ -299,7 +299,7 @@ cubes:
 
       - name: returned_items_d{{ h }}
         type: count
-        title: "Returned Items D{{ h }}"
+        title: "Returned Items D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }}"
         filters:
           - sql: "{CUBE}.status = 'Returned'"
           - sql: "dateDiff('day', toDate({users.first_order_at}), toDate({CUBE}.order_created_at)) BETWEEN 0 AND {{ h }}"
@@ -309,7 +309,7 @@ cubes:
         sql: "1.0 * {returned_items_d{{ h }}} / nullIf({items_d{{ h }}}, 0)"
         type: number
         format: percent
-        title: "Return Rate D{{ h }}"
+        title: "Return Rate D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }}"
       {%- endfor %}
 
     # Кэш агрегатов (хранится в Cube Store, не в ClickHouse).

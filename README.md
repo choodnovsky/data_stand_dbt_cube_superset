@@ -25,10 +25,6 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 
 Дашборд, метрики и когорты описаны в [BI_README.md](BI_README.md).
 
-**Демо дашборда без установки:** [docs/index.html](docs/index.html) — статический снимок дашборда (5 вкладок, фильтры Year и
-Department, подсказки на графиках). Данные выгружены из Cube SQL API, графики — ECharts. На GitHub открывается через
-GitHub Pages: Settings → Pages → Branch `main`, папка `/docs` → `https://<user>.github.io/<repo>/`.
-
 ## Стек
 
 | Компонент | Версия |
@@ -53,8 +49,8 @@ GitHub Pages: Settings → Pages → Branch `main`, папка `/docs` → `http
 | `cube/model/views/` | views `sales`, `orders_overview`, `cohorts` — то, что видит Superset |
 | `cube/.env.example` | шаблон подключения Cube к ClickHouse |
 | `superset/Dockerfile` | официальный образ + драйверы |
+| `superset/superset_config.py` | конфиг Superset: фича-флаги |
 | `checks/` | независимый SQL для сверки когорт с Cube |
-| `docs/index.html` | статическое демо дашборда для GitHub Pages |
 | `BI_README.md` | дашборд: датасеты, метрики, воронка выручки, когорты, фильтры, макет |
 
 ---
@@ -82,12 +78,15 @@ docker compose up -d --build
 
 Исходник — пять CSV (`distribution_centers`, `products`, `users`, `orders`, `order_items`) положить в `data/`.
 Папка смонтирована в ClickHouse как `user_files`, поэтому файлы читаются через `file('orders.csv', …)`.
+Переменные из `.env` нужны в shell:
+
+```bash
+set -a; source .env; set +a
+```
 
 ```bash
 docker compose exec -T clickhouse clickhouse-client -u "$CH_USER" --password "$CH_PASSWORD" --multiquery < scripts/create_raw.sql
 ```
-
-(перед этим `set -a; source .env; set +a`, чтобы переменные были в shell)
 
 ### 3. Загрузка, история до вчера и все слои dbt
 
@@ -108,7 +107,8 @@ python3 scripts/fresh_data.py --apply
 cp cube/.env.example cube/.env
 ```
 
-Заполнить `CUBEJS_DB_USER` / `CUBEJS_DB_PASS` (= `CH_USER` / `CH_PASSWORD`) и `CUBEJS_API_SECRET`, затем:
+Заполнить `CUBEJS_DB_USER` / `CUBEJS_DB_PASS` (= `CH_USER` / `CH_PASSWORD`). В `cube/.env` — только подключение
+к ClickHouse и настройки модели; секрет API, режим и учётка SQL API передаются из корневого `.env` через compose. Затем:
 
 ```bash
 docker compose restart cube
@@ -117,6 +117,10 @@ docker compose restart cube
 Модели из `cube/model/` подхватываются на лету. Проверка: Playground → `sales` → Revenue по годам.
 
 ### 5. Superset
+
+Образ собирается со своим `superset_config.py` (копируется в `/app/pythonpath`): в нём фича-флаги,
+например `CHART_PLUGINS_EXPERIMENTAL` — экспериментальные типы чартов. Изменения конфига применяются пересборкой
+образа: `docker compose up -d --build superset`.
 
 ```bash
 docker compose exec superset superset db upgrade
@@ -132,8 +136,11 @@ docker compose exec superset superset init
 
 Подключение (Settings → Database Connections → PostgreSQL):
 `postgresql://<CUBE_SQL_USER>:<CUBE_SQL_PASSWORD>@cube:15432/cube`.
-Хост `cube` — имя сервиса в docker-сети. Датасеты: `public.sales`, `public.cohorts`; метрики — `MEASURE(<мера>)`
-(см. «Superset ↔ Cube»).
+Хост `cube` — имя сервиса в docker-сети. Датасеты: `public.sales`, `public.cohorts`; метрики — `MEASURE(<мера>)`,
+состав и подписи приводятся к Cube синхронизацией (см. «Superset ↔ Cube»).
+
+Сам дашборд хранится в метабазе Superset (volume `superset_home`) и в репозиторий пока не выгружен:
+его устройство, чарты и фильтры описаны в [BI_README.md](BI_README.md), экспорт в yaml — в планах.
 
 ---
 
@@ -407,6 +414,9 @@ Superset:      датасеты только на views
 - Связи объявляются в фактах в сторону измерений; меры с «размноженной» стороны Cube считает через
   подзапрос по ключам, без задвоения.
 - `title` — английские (дашборд на английском), `description` и комментарии — русские.
+- Горизонты в `title` — с ведущими нулями (`ARPU D007`, `ARPU D030`): легенда и тултипы Superset
+  сортируют подписи как строки. В шаблоне: `D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }}`.
+  Имена мер (`arpu_d7`) остаются без нулей.
 
 ## Меры продаж
 
@@ -466,8 +476,8 @@ pre_aggregations:
 Смысл метрик и как их читать — в [BI_README.md](BI_README.md#когорты-покупателей-cohorts).
 
 - Корень — куб `users` (`first_order_at` / `last_order_at` из `cube.dim_users`), связь `users → order_items` `one_to_many`.
-- Горизонты `[0, 1, 3, 7, 14, 30, 60, 90, 180, 365]` — Jinja-цикл прямо в yml, каждый горизонт — отдельная мера
-  (`retention_d7`, `arpu_d30`). Список пишется прямо в `for`: `{% set %}` подставляется строкой и ломает YAML.
+- Горизонты `[0, 1, 3, 7, 14, 30, 60, 90, 180, 365]` — Jinja-цикл `for` прямо в yml, каждый горизонт — отдельная мера
+  (`retention_d7`, `arpu_d30`).
 - **Матурити в знаменателе:** `cohort_size_dN` — купившие в день 0 и прожившие ≥ N дней до среза
   (`toDate(first_order_at) + N <= max(toDate(order_created_at))`). Это служебные меры, во view не выводятся.
   Публичная ёмкость одна — `cohort_size`.
@@ -482,7 +492,7 @@ pre_aggregations:
 Независимая сверка — `checks/cohorts_buyers_weekly.sql` (своя логика: свёртка на пользователя, потом агрегат).
 Недельные когорты 2025 (357 ячеек) и чёрн по 24 месячным когортам совпадают с Cube без расхождений.
 
-## Отладка
+## Диагностика
 
 | Что | Где |
 |---|---|
@@ -498,12 +508,11 @@ curl -s -G http://localhost:4000/cubejs-api/v1/load \
 
 | Правило | Почему |
 |---|---|
-| `cube/.env` — только `KEY=value` | строка `KEY: value` игнорируется |
-| Подключение `CUBEJS_DB_*` в одном месте | переменные из compose главнее `cube/.env` |
-| Правка `cube/.env` → `docker compose restart cube` | `up -d` не пересоздаёт контейнер, если compose не менялся |
-| В `model/` только свои yml | Cube читает всё внутри, включая сгенерированные Playground файлы |
-| `Can't find join path` | связи направленные; ходить через view с корнем |
-| В `CUBEJS_DEV_MODE=true` скрытые кубы видны в SQL API | прячутся в production-режиме |
+| Каждая переменная задаётся в одном месте: `CUBEJS_DB_*` — в `cube/.env`, остальное — в compose | переменные compose главнее `cube/.env` |
+| Изменения `cube/.env` применяются `docker compose restart cube` | файл читается при старте контейнера |
+| В `model/` — только yml модели | Cube загружает всё содержимое каталога |
+| Запросы — через views | связи направленные; view задаёт корень и путь join |
+| `CUBEJS_DEV_MODE=true` — режим разработки | в нём скрытые кубы видны в SQL API, в production — нет |
 
 ---
 
@@ -612,8 +621,7 @@ SELECT max(created_at) FROM raw.ecommerce__orders;
 
 # Что дальше
 
-- [ ] Доработки дашборда — в [BI_README.md](BI_README.md#что-дальше).
-- [ ] Дашборд как код: `superset export-dashboards` → yaml в репозиторий.
+- [ ] Доработки дашборда и экспорт его в yaml — в [BI_README.md](BI_README.md#что-дальше).
 - [ ] `fresh_data.py --apply` по расписанию (cron / launchd).
 - [ ] Production-режим Cube (`CUBEJS_DEV_MODE=false`, JWT) — кубы скрыты, наружу только views.
 - [ ] Нормализация стран (Brasil/Brazil, Deutschland/Germany, España/Spain) в silver.

@@ -9,4 +9,7 @@ RUN if command -v uv >/dev/null 2>&1 && [ -d /app/.venv ]; then \
         pip install --no-cache-dir clickhouse-connect psycopg2-binary; \
     fi
 
+# свой конфиг: /app/pythonpath уже в PYTHONPATH образа
+COPY superset_config.py /app/pythonpath/superset_config.py
+
 USER superset

@@ -93,7 +93,7 @@ cubes:
 
       - name: cohort_size_d{{ h }}
         type: count
-        title: "Cohort Size D{{ h }} (matured)"
+        title: "Cohort Size D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }} (matured)"
         description: "Покупатели когорты, прожившие >= {{ h }} дн. после первой покупки."
         filters:
           - sql: "{CUBE}.first_order_at IS NOT NULL"
