@@ -25,6 +25,10 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 
 Дашборд, метрики и когорты описаны в [BI_README.md](BI_README.md).
 
+**Демо дашборда без установки:** [docs/index.html](docs/index.html) — статический снимок дашборда (5 вкладок, фильтры Year и
+Department, подсказки на графиках). Данные выгружены из Cube SQL API, графики — ECharts. На GitHub открывается через
+GitHub Pages: Settings → Pages → Branch `main`, папка `/docs` → `https://<user>.github.io/<repo>/`.
+
 ## Стек
 
 | Компонент | Версия |
@@ -50,6 +54,7 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | `cube/.env.example` | шаблон подключения Cube к ClickHouse |
 | `superset/Dockerfile` | официальный образ + драйверы |
 | `checks/` | независимый SQL для сверки когорт с Cube |
+| `docs/index.html` | статическое демо дашборда для GitHub Pages |
 | `BI_README.md` | дашборд: датасеты, метрики, воронка выручки, когорты, фильтры, макет |
 
 ---
@@ -75,8 +80,7 @@ docker compose up -d --build
 
 ### 2. Сырой слой и исходные данные
 
-Исходник — датасет [maksimsad/ecommerce_dbt_course](https://huggingface.co/datasets/maksimsad/ecommerce_dbt_course)
-на Hugging Face: пять CSV (`distribution_centers`, `products`, `users`, `orders`, `order_items`) положить в `data/`.
+Исходник — пять CSV (`distribution_centers`, `products`, `users`, `orders`, `order_items`) положить в `data/`.
 Папка смонтирована в ClickHouse как `user_files`, поэтому файлы читаются через `file('orders.csv', …)`.
 
 ```bash
@@ -608,7 +612,7 @@ SELECT max(created_at) FROM raw.ecommerce__orders;
 
 # Что дальше
 
-- [ ] Дашборд: вкладки Sales / Cohorts, KPI-ряд, чарты когорт — план в [BI_README.md](BI_README.md#что-дальше).
+- [ ] Доработки дашборда — в [BI_README.md](BI_README.md#что-дальше).
 - [ ] Дашборд как код: `superset export-dashboards` → yaml в репозиторий.
 - [ ] `fresh_data.py --apply` по расписанию (cron / launchd).
 - [ ] Production-режим Cube (`CUBEJS_DEV_MODE=false`, JWT) — кубы скрыты, наружу только views.

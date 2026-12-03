@@ -24,3 +24,6 @@ data/**/*.csv
 
 # бэкапы метаданных Superset (SQLite)
 superset/backup/
+
+# служебный скрипт сборки дашборда через ORM (локально)
+superset/build_dashboard.py
