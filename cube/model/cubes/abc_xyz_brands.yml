@@ -1,0 +1,114 @@
+cubes:
+  - name: abc_xyz_brands
+    sql_table: gold.mart__abc_xyz_brands
+    public: false             # строительный блок; наружу смотрит view abc_xyz
+    title: ABC-XYZ Brands
+    description: >
+      ABC-XYZ анализ брендов: 1 строка = 1 бренд с продажами в окне.
+      Источник — dbt-модель gold__mart__abc_xyz_brands (снимок на дату последнего заказа,
+      окно — 12 полных месяцев). Классы считает dbt; Cube только агрегирует.
+
+    dimensions:
+      - name: brand
+        sql: brand
+        type: string
+        primary_key: true
+        public: true
+        title: Brand
+
+      # Имена department / category совпадают с колонками sales — native filters дашборда
+      # сопоставляют датасеты по имени колонки, поэтому фильтры Department / Category действуют и здесь.
+      - name: department
+        sql: main_department
+        type: string
+        title: Department
+        description: Отдел, где у бренда больше всего net-выручки за окно.
+
+      - name: category
+        sql: main_category
+        type: string
+        title: Category
+        description: Категория, где у бренда больше всего net-выручки за окно.
+
+      - name: abc_class
+        sql: abc_class
+        type: string
+        title: ABC
+        description: "A — первые 80% выручки, B — следующие 15%, C — последние 5%."
+
+      - name: xyz_class
+        sql: xyz_class
+        type: string
+        title: XYZ
+        description: "X — CV ≤ 25%, Y — CV ≤ 50%, Z — CV > 50%."
+
+      - name: abc_xyz_class
+        sql: abc_xyz_class
+        type: string
+        title: ABC-XYZ
+
+      - name: revenue_rank
+        sql: revenue_rank
+        type: number
+        title: Revenue Rank
+
+      - name: months_with_sales
+        sql: months_with_sales
+        type: number
+        title: Months with Sales
+
+      - name: snapshot_date
+        sql: snapshot_date
+        type: time
+        title: Snapshot Date
+
+      - name: window_start
+        sql: window_start
+        type: time
+        title: Window Start
+
+      - name: window_end
+        sql: window_end
+        type: time
+        title: Window End
+
+    measures:
+      - name: brands
+        type: count
+        title: Brands
+
+      - name: net_revenue
+        sql: net_revenue
+        type: sum
+        format: currency
+        title: Revenue (net, 12m)
+
+      - name: units
+        sql: units
+        type: sum
+        title: Units (12m)
+
+      # доля в выручке аддитивна: сумма долей группы = доля группы
+      - name: revenue_share
+        sql: revenue_share
+        type: sum
+        format: percent
+        title: Revenue Share
+
+      - name: demand_cv
+        sql: demand_cv
+        type: avg
+        title: Demand CV
+        description: >
+          Коэффициент вариации помесячного спроса. В разрезе бренда — CV бренда,
+          в разрезе класса — средний CV брендов класса.
+
+      - name: avg_monthly_units
+        sql: avg_monthly_units
+        type: avg
+        title: Avg Monthly Units
+
+      - name: products_sold
+        sql: products_sold
+        type: sum
+        title: Products Sold

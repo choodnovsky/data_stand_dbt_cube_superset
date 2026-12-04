@@ -1,0 +1,85 @@
+version: 2
+
+models:
+  - name: gold__mart__abc_xyz_brands
+    description: >
+      Золотой слой. ABC-XYZ анализ брендов: 1 строка = 1 бренд с продажами в окне.
+      Снимок на дату последнего заказа, окно — 12 полных календарных месяцев перед месяцем снимка.
+      Продажа = позиция не в статусе Cancelled / Returned. Пересчитывается целиком при каждом dbt build.
+
+    columns:
+      # --- Окно снимка ---
+      - name: snapshot_date
+        description: Дата снимка = день последнего заказа в данных.
+        data_tests:
+          - not_null
+      - name: window_start
+        description: Первый день окна (начало месяца, 12 месяцев назад от месяца снимка).
+      - name: window_end
+        description: Последний день окна (конец месяца перед месяцем снимка).
+
+      # --- Бренд ---
+      - name: brand
+        description: Бренд. Ключ витрины.
+        data_tests:
+          - unique
+          - not_null
+      - name: main_department
+        description: Отдел (Men / Women), в котором у бренда больше всего net-выручки за окно.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Men', 'Women']
+      - name: main_category
+        description: Категория, в которой у бренда больше всего net-выручки за окно.
+      - name: products_sold
+        description: Сколько разных товаров бренда продано за окно.
+
+      # --- Метрики ---
+      - name: net_revenue
+        description: Net-выручка бренда за окно (сумма sale_price без Cancelled / Returned).
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+      - name: units
+        description: Продано позиций (штук) за окно.
+      - name: months_with_sales
+        description: Месяцев окна, в которых у бренда были продажи (1…12).
+      - name: avg_monthly_units
+        description: Средние продажи в месяц, шт. Месяцы без продаж считаются нулём.
+      - name: std_monthly_units
+        description: Стандартное отклонение помесячных продаж, шт. (по генеральной совокупности 12 месяцев).
+      - name: demand_cv
+        description: Коэффициент вариации спроса = std / avg. Чем меньше, тем ровнее продажи.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+      - name: revenue_share
+        description: Доля бренда в net-выручке всех брендов за окно.
+      - name: cum_revenue_share
+        description: Накопленная доля выручки по брендам, отсортированным по убыванию выручки (включая сам бренд).
+      - name: revenue_rank
+        description: Место бренда по net-выручке (1 = крупнейший).
+        data_tests:
+          - unique
+
+      # --- Классы ---
+      - name: abc_class
+        description: "A — бренды, дающие первые 80% выручки; B — следующие 15%; C — последние 5%."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['A', 'B', 'C']
+      - name: xyz_class
+        description: "X — CV ≤ 25% (ровный спрос); Y — CV ≤ 50%; Z — CV > 50% (рваный спрос)."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['X', 'Y', 'Z']
+      - name: abc_xyz_class
+        description: Комбинированный класс, например AX или CZ.
+
+      - name: _loaded_at
+        description: Дата и время расчёта витрины.

@@ -1,0 +1,92 @@
+cubes:
+  - name: rfm_users
+    sql_table: gold.mart__rfm_users
+    public: false             # строительный блок; наружу смотрит view rfm
+    title: RFM Buyers
+    description: >
+      RFM-сегментация покупателей: 1 строка = 1 покупатель.
+      Источник — dbt-модель gold__mart__rfm_users (снимок на дату последнего заказа, вся история).
+      Баллы и сегменты считает dbt; Cube агрегирует и подтягивает атрибуты пользователя.
+
+    joins:
+      - name: users
+        sql: "{CUBE}.user_id = {users.user_id}"
+        relationship: many_to_one      # одна RFM-строка → один пользователь
+
+    dimensions:
+      - name: user_id
+        sql: user_id
+        type: number
+        primary_key: true
+        public: true
+        title: User ID
+
+      - name: segment
+        sql: segment
+        type: string
+        title: Segment
+
+      - name: r_score
+        sql: r_score
+        type: number
+        title: R Score
+
+      - name: f_score
+        sql: f_score
+        type: number
+        title: F Score
+
+      - name: m_score
+        sql: m_score
+        type: number
+        title: M Score
+
+      - name: rfm_cell
+        sql: rfm_cell
+        type: string
+        title: RFM Cell
+
+      - name: snapshot_date
+        sql: snapshot_date
+        type: time
+        title: Snapshot Date
+
+      - name: last_order_at
+        sql: last_order_at
+        type: time
+        title: Last Purchase
+
+    measures:
+      - name: buyers
+        type: count
+        title: Buyers
+
+      - name: monetary
+        sql: monetary
+        type: sum
+        format: currency
+        title: Revenue (net, lifetime)
+
+      # доля от выручки всех покупателей снимка: знаменатель не зависит от фильтров
+      - name: revenue_share
+        sql: "sum({CUBE}.monetary) / (SELECT sum(monetary) FROM gold.mart__rfm_users)"
+        type: number
+        format: percent
+        title: Revenue Share
+        description: Доля в net-выручке всех покупателей снимка (знаменатель — все покупатели, без фильтров).
+
+      - name: avg_recency_days
+        sql: recency_days
+        type: avg
+        title: Avg Days Since Purchase
+
+      - name: avg_frequency
+        sql: frequency
+        type: avg
+        title: Avg Orders
+
+      - name: avg_monetary
+        sql: monetary
+        type: avg
+        format: currency
+        title: Avg Revenue per Buyer

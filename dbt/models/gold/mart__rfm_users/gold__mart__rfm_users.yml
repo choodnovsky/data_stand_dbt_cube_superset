@@ -1,0 +1,85 @@
+version: 2
+
+models:
+  - name: gold__mart__rfm_users
+    description: >
+      Золотой слой. RFM-сегментация покупателей: 1 строка = 1 покупатель с хотя бы одной выкупленной позицией
+      за всю историю. Снимок на дату последнего заказа. Покупка = позиция не в статусе Cancelled / Returned.
+      Пересчитывается целиком при каждом dbt build.
+
+    columns:
+      - name: snapshot_date
+        description: Дата снимка = день последнего заказа в данных.
+        data_tests:
+          - not_null
+      - name: user_id
+        description: Покупатель. Ключ витрины.
+        data_tests:
+          - unique
+          - not_null
+          - relationships:
+              arguments:
+                to: ref('silver__ecommerce__users')
+                field: id
+      - name: first_order_at
+        description: Первая выкупленная покупка.
+      - name: last_order_at
+        description: Последняя выкупленная покупка.
+
+      # --- R, F, M ---
+      - name: recency_days
+        description: Дней от последней покупки до даты снимка.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+      - name: frequency
+        description: Число заказов с выкупленными позициями.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 1
+      - name: monetary
+        description: Net-выручка покупателя за всю историю.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+
+      # --- Баллы ---
+      - name: r_score
+        description: "Балл давности: квинтили recency_days, самые недавние → 5."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5]
+                quote: false
+      - name: f_score
+        description: "Балл частоты: 1, 2, 3, 4 заказа → 1…4; 5 и больше → 5."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5]
+                quote: false
+      - name: m_score
+        description: "Балл денег: квинтили monetary, самые крупные → 5."
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [1, 2, 3, 4, 5]
+                quote: false
+      - name: rfm_cell
+        description: Склейка баллов R, F, M, например 545.
+
+      - name: segment
+        description: >
+          Сегмент по паре R × F: Champions, Loyal, Potential loyalists, New customers, Promising,
+          Need attention, About to sleep, At risk, Cannot lose them, Hibernating, Lost.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Champions', 'Loyal', 'Potential loyalists', 'New customers', 'Promising',
+                         'Need attention', 'About to sleep', 'At risk', 'Cannot lose them', 'Hibernating', 'Lost']
+
+      - name: _loaded_at
+        description: Дата и время расчёта витрины.

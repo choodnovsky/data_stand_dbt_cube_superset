@@ -1,0 +1,10 @@
+views:
+  - name: abc_xyz
+    title: ABC-XYZ
+    description: >
+      ABC-XYZ брендов для BI: 1 строка = 1 бренд. Снимок, а не временной ряд:
+      фильтр по дате на него не действует, окно зашито в витрину (12 полных месяцев).
+
+    cubes:
+      - join_path: abc_xyz_brands
+        includes: "*"

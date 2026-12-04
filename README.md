@@ -18,9 +18,9 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | raw | ClickHouse MergeTree | данные как есть, append-only журнал версий |
 | bronze | dbt `materialized_view` | типы, технические колонки, версия строки `_version` |
 | silver | dbt MV → `ReplacingMergeTree(_version)` | очистка, обогащение словарями, последняя версия строки |
-| gold | dbt incremental | широкий факт продаж и дневная витрина |
+| gold | dbt incremental / table | широкий факт продаж, дневная витрина, снимки ABC-XYZ (бренды) и RFM (покупатели) |
 | cube | dbt table / view | звезда для семантического слоя: `fct_order_items`, `fct_orders`, `dim_users`, `dim_products` |
-| семантика | Cube | меры, связи, views `sales` / `orders_overview` / `cohorts`, rollup в Cube Store |
+| семантика | Cube | меры, связи, views `sales` / `orders_overview` / `cohorts` / `abc_xyz` / `rfm`, rollup в Cube Store |
 | BI | Superset | датасеты на views Cube через SQL API, дашборд `Sales report` |
 
 Дашборд, метрики и когорты описаны в [BI_README.md](BI_README.md).
@@ -45,8 +45,8 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | `scripts/fresh_data.py` | «живой» источник: первичная загрузка CSV, история и новые дни до вчера, CDC статусов, `dbt build` |
 | `scripts/load_raw_from_csv.sql` | ручная заливка CSV в raw (то же, что делает `fresh_data.py --reset`) |
 | `dbt/` | dbt-проект: модели bronze / silver / gold / cube, seeds, макросы, тесты, Dockerfile |
-| `cube/model/cubes/` | кубы `order_items`, `orders`, `users`, `products`: меры, измерения, связи, rollup |
-| `cube/model/views/` | views `sales`, `orders_overview`, `cohorts` — то, что видит Superset |
+| `cube/model/cubes/` | кубы `order_items`, `orders`, `users`, `products`, `abc_xyz_brands`, `rfm_users`: меры, измерения, связи, rollup |
+| `cube/model/views/` | views `sales`, `orders_overview`, `cohorts`, `abc_xyz`, `rfm` — то, что видит Superset |
 | `cube/.env.example` | шаблон подключения Cube к ClickHouse |
 | `superset/Dockerfile` | официальный образ + драйверы, конфиг и логотип |
 | `superset/assets/vc-logo.svg` | логотип для темы Superset (вектор) |
@@ -227,7 +227,7 @@ python3 scripts/fresh_data.py --db raw_test --apply --no-dbt   # прогон н
 | Период | 2019-01-06 … 2026-12-02 |
 | Заказы / позиции / пользователи | 944 825 / 1 369 742 / 374 068 |
 | Revenue (gross) по годам | 2024: 21.6 млн · 2025: 24.9 млн · 2026: 25.5 млн |
-| `dbt build` | 17 моделей, 77 тестов, 1 seed |
+| `dbt build` | 19 моделей, 97 тестов, 1 seed |
 
 ---
 
@@ -320,6 +320,25 @@ WHERE o.order_created_at >= (
 - Метрики витрины: `total_profit` = `sale_price − cost` (с учётом скидок); `avg_delivery_days` —
   `avgIfOrNull(delivery_days, delivered_at IS NOT NULL)`, только по доставленным (`avgIf` на пустой выборке дал бы `NaN`).
 
+### Снимки ABC-XYZ и RFM
+
+```
+gold.fct__sales_detail (FINAL) ──▶ gold.mart__abc_xyz_brands   (1 строка = 1 бренд)
+                               └─▶ gold.mart__rfm_users         (1 строка = 1 покупатель)
+```
+
+- `materialized='table'`: пересчитываются целиком при каждом `dbt build` (2.6 тыс. и 270 тыс. строк).
+- Дата снимка — день последнего заказа в данных, а не `today()`: результат детерминирован и сдвигается вместе с данными.
+- Продажа = позиция не в статусе Cancelled / Returned — то же определение, что у `net_revenue` в Cube.
+- **ABC-XYZ.** Окно — 12 полных календарных месяцев перед месяцем снимка. Среднее и стандартное отклонение
+  помесячных продаж считаются через суммы `sum(units)` и `sum(units²)` по 12 месяцам — месяцы без продаж входят нулём
+  без генерации календаря. ABC — накопленная доля выручки (≤ 80% / ≤ 95%), XYZ — CV (≤ 25% / ≤ 50%).
+  Основной отдел и категория бренда — `argMax` по выручке.
+- **RFM.** Границы квинтилей R и M — `quantilesExact(0.2, 0.4, 0.6, 0.8)` и сравнение с порогами: `ntile()`
+  раскидал бы одинаковые значения по разным баллам. F — фиксированные пороги 1…5+. Сегмент — `multiIf` по R × F.
+- Тесты: уникальность ключа, `accepted_values` для классов, баллов и сегментов, `relationships` покупателя
+  с silver, `min_value` для выручки, CV, давности и частоты.
+
 ## Cube (схема для семантического слоя)
 
 | Модель | Тип | Что это |
@@ -346,7 +365,7 @@ WHERE o.order_created_at >= (
 
 # Тесты
 
-`dbt build`: 77 тестов. Один `WARN` — аномалия исходника `not_before` (см. выше), остальные `PASS`.
+`dbt build`: 97 тестов. Один `WARN` — аномалия исходника `not_before` (см. выше), остальные `PASS`.
 
 | Тест | Где | Замечание для ClickHouse |
 |---|---|---|
@@ -419,7 +438,10 @@ Cube cubes/:   order_items ──many_to_one──▶ orders ──many_to_one�
                     ├──────many_to_one─────────────────────────────▶ users
                     └──────many_to_one─────────────────────────────▶ products
                users ──one_to_many──▶ order_items      (корень когорт)
+               rfm_users ──many_to_one──▶ users        (атрибуты покупателя для фильтров)
+               abc_xyz_brands                          (без связей)
 Cube views/:   sales (корень order_items) · orders_overview (корень orders) · cohorts (корень users)
+               abc_xyz (корень abc_xyz_brands) · rfm (корень rfm_users)
 Superset:      датасеты только на views
 ```
 
@@ -532,7 +554,7 @@ curl -s -G http://localhost:4000/cubejs-api/v1/load \
 # Superset ↔ Cube
 
 - Подключение как PostgreSQL к Cube SQL API: `postgresql://<CUBE_SQL_USER>:<CUBE_SQL_PASSWORD>@cube:15432/cube`.
-- Датасеты только на views: `sales`, `cohorts`. Метрика датасета — ссылка на меру: `MEASURE(net_revenue)`.
+- Датасеты только на views: `sales`, `cohorts`, `abc_xyz`, `rfm`. Метрика датасета — ссылка на меру: `MEASURE(net_revenue)`.
 - Цепочка: Superset (SQL Postgres) → Cube SQL API → запрос к кубу → rollup в Cube Store или SQL в ClickHouse.
 - `Time grain` Superset превращается в `DATE_TRUNC` и уходит в Cube как гранулярность.
 
