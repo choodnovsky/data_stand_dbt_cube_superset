@@ -11,5 +11,7 @@ RUN if command -v uv >/dev/null 2>&1 && [ -d /app/.venv ]; then \
 
 # свой конфиг: /app/pythonpath уже в PYTHONPATH образа
 COPY superset_config.py /app/pythonpath/superset_config.py
+# логотип для темы (brandLogoUrl)
+COPY assets/vc-logo.svg /app/superset/static/assets/images/vc-logo.svg
 
 USER superset

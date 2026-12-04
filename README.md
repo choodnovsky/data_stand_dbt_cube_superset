@@ -48,8 +48,9 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | `cube/model/cubes/` | кубы `order_items`, `orders`, `users`, `products`: меры, измерения, связи, rollup |
 | `cube/model/views/` | views `sales`, `orders_overview`, `cohorts` — то, что видит Superset |
 | `cube/.env.example` | шаблон подключения Cube к ClickHouse |
-| `superset/Dockerfile` | официальный образ + драйверы |
-| `superset/superset_config.py` | конфиг Superset: фича-флаги |
+| `superset/Dockerfile` | официальный образ + драйверы, конфиг и логотип |
+| `superset/assets/vc-logo.svg` | логотип для темы Superset (вектор) |
+| `superset/superset_config.py` | конфиг Superset: фича-флаги (`CHART_PLUGINS_EXPERIMENTAL` для KPI с сравнением периодов) и фирменная тема |
 | `checks/` | независимый SQL для сверки когорт с Cube |
 | `BI_README.md` | дашборд: датасеты, метрики, воронка выручки, когорты, фильтры, макет |
 
@@ -119,8 +120,20 @@ docker compose restart cube
 ### 5. Superset
 
 Образ собирается со своим `superset_config.py` (копируется в `/app/pythonpath`): в нём фича-флаги,
-например `CHART_PLUGINS_EXPERIMENTAL` — экспериментальные типы чартов. Изменения конфига применяются пересборкой
+например `CHART_PLUGINS_EXPERIMENTAL` — экспериментальные типы чартов, среди них Big Number with Time Period
+Comparison (KPI на дашборде), и фирменная тема «VC Analytics». Изменения конфига применяются пересборкой
 образа: `docker compose up -d --build superset`.
+
+Тема задаётся токенами Ant Design в `THEME_DEFAULT` (механизм тем Superset 6.x), а не CSS дашборда, поэтому
+она действует во всём интерфейсе и не зависит от внутренней вёрстки:
+
+| Токен | Значение | Откуда |
+|---|---|---|
+| `algorithm` | `dark` | тёмная тема; `THEME_DARK = None` убирает переключатель |
+| `colorBgBase` | `#1C1C24` | фон логотипа; от него алгоритм выводит фон страницы, плиток и навбара |
+| `colorPrimary`, `colorLink` | `#D4AD78` | середина золотого градиента логотипа |
+| `fontFamily`, `fontUrls` | Montserrat (Google Fonts) | геометрический гротеск под угловатый логотип; домены Google Fonts уже разрешены в CSP Superset (`THEME_FONT_URL_ALLOWED_DOMAINS`) |
+| `brandLogoUrl` | `/static/assets/images/vc-logo.svg` | `superset/assets/vc-logo.svg`, копируется в статику образа в Dockerfile |
 
 ```bash
 docker compose exec superset superset db upgrade
