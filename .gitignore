@@ -27,3 +27,4 @@ superset/backup/
 
 # служебный скрипт сборки дашборда через ORM (локально)
 superset/build_dashboard.py
+.claude/

@@ -33,7 +33,7 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | dbt-core / dbt-clickhouse | 1.12 / 1.10 |
 | Cube | v1.5.0 (Cube Store для pre-aggregations) |
 | Superset | 6.1.0 (+ драйверы ClickHouse и Postgres) |
-| Python | 3, только стандартная библиотека (`fresh_data.py`) |
+| Python | 3, только стандартная библиотека (`fresh_data.py`, `build_demo.py`) |
 
 ## Структура
 
@@ -52,6 +52,8 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | `superset/assets/vc-logo.svg` | логотип для темы Superset (вектор) |
 | `superset/superset_config.py` | конфиг Superset: фича-флаги (`CHART_PLUGINS_EXPERIMENTAL` для KPI с сравнением периодов) и фирменная тема |
 | `checks/` | независимый SQL для сверки когорт с Cube |
+| `scripts/build_demo.py` | выгрузка данных дашборда из Cube в статическое демо `docs/` |
+| `docs/` | статическое демо дашборда для GitHub Pages: `index.html` (ECharts), `data.js` (сгенерирован) |
 | `BI_README.md` | дашборд: датасеты, метрики, воронка выручки, когорты, фильтры, макет |
 
 ---
@@ -154,6 +156,31 @@ docker compose exec superset superset init
 
 Сам дашборд хранится в метабазе Superset (volume `superset_home`) и в репозиторий пока не выгружен:
 его устройство, чарты и фильтры описаны в [BI_README.md](BI_README.md), экспорт в yaml — в планах.
+
+### 6. Статическое демо (GitHub Pages)
+
+Superset — серверное приложение, на GitHub Pages его не поднять. Поэтому в репозитории лежит статический снимок
+дашборда: те же семь вкладок, те же меры Cube, но данные зафиксированы на дату выгрузки, а фильтров нет.
+Демо: <https://choodnovsky.github.io/data_stand_dbt_cube_superset/>.
+
+```bash
+python3 scripts/build_demo.py
+```
+
+| Шаг | Что происходит |
+|---|---|
+| окно | берётся из витрины ABC-XYZ: 12 полных месяцев до месяца последнего заказа; KPI сравниваются с теми же месяцами годом раньше, когорты — за 24 месяца |
+| данные | запросы к Cube REST API (`/cubejs-api/v1/load`, JWT из `CUBE_API_SECRET`) к тем же views, что у Superset: `sales`, `cohorts`, `abc_xyz`, `rfm` |
+| `docs/data.js` | результат одним объектом `window.DEMO` (~220 КБ); 2,6 тыс. брендов ABC-XYZ — колонками, а не объектами, чтобы файл был компактным |
+| `docs/index.html` | страница без сборки: ECharts из CDN, тема и шрифт как в Superset; вкладка рисуется при первом открытии, адрес вкладки — в `#hash` (`…/#rfm`) |
+| `docs/.nojekyll` | GitHub Pages отдаёт файлы как есть, без обработки Jekyll |
+
+Доли и средние, которые в Superset считает Cube на лету (маржа по категориям, доля возвратов), в демо
+считаются в браузере из аддитивных сумм — так из одной выгрузки строятся все разрезы.
+
+Публикация: Settings → Pages → Build and deployment → Source: *Deploy from a branch*, ветка `master`,
+папка `/docs`. После обновления данных достаточно перезапустить скрипт и закоммитить `docs/data.js`.
+Локальный просмотр: `python3 -m http.server 8765 --directory docs`.
 
 ---
 

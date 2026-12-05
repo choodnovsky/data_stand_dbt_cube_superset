@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="370 300 1140 1315" role="img" aria-label="VC">
+  <defs>
+    <linearGradient id="gold" x1="0" y1="312" x2="0" y2="1602" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#E9C594"/>
+      <stop offset="1" stop-color="#9A7B55"/>
+    </linearGradient>
+  </defs>
+  <g fill="url(#gold)">
+    <path fill-rule="evenodd" d="M940 312 L1500 633 L1500 1280 L940 1602 L381 1280 L381 633 Z M940 368 L430 662 L430 1251 L940 1546 L1450 1251 L1450 662 Z"/>
+    <path d="M479 690 L559 645 L696 1245 L733 1262 L808 496 L915 438 L817 1418 L622 1307 Z"/>
+    <path d="M965 438 L1402 690 L1402 802 L1062 607 L1062 1307 L1402 1112 L1402 1224 L965 1476 Z"/>
+  </g>
+</svg>

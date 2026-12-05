@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sales report — VC Analytics demo</title>
+<meta name="description" content="Static snapshot of a Superset dashboard built on ClickHouse + dbt + Cube.">
+<link rel="icon" href="vc-logo.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<script src="data.js"></script>
+<style>
+/* Фирменная тема — те же цвета, что в Superset (superset/superset_config.py) */
+:root { color-scheme: dark;
+  --bg: #1C1C24; --panel: #24242E; --panel2: #2B2B36; --border: #363642;
+  --text: #ECE9E4; --muted: #9C9AA8; --gold: #D4AD78; --gold-dim: #8C7353;
+  --up: #5AC189; --down: #E04355;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 Montserrat, Helvetica, Arial, sans-serif; }
+a { color: var(--gold); }
+header { display: flex; align-items: center; gap: 14px; padding: 10px 24px; background: var(--panel);
+  border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 5; flex-wrap: wrap; }
+header img { height: 34px; }
+header h1 { font-size: 20px; font-weight: 600; margin: 0; }
+header .sub { color: var(--muted); font-size: 12.5px; }
+header .right { margin-left: auto; font-size: 12.5px; color: var(--muted); }
+nav { display: flex; gap: 4px; padding: 0 24px; background: var(--bg); border-bottom: 1px solid var(--border);
+  overflow-x: auto; position: sticky; top: 55px; z-index: 4; }
+nav button { background: none; border: 0; border-bottom: 2px solid transparent; color: var(--muted);
+  font: inherit; padding: 12px 14px; cursor: pointer; white-space: nowrap; }
+nav button:hover { color: var(--text); }
+nav button.on { color: var(--gold); border-bottom-color: var(--gold); }
+main { padding: 16px 24px 40px; max-width: 1600px; margin: 0 auto; }
+section { display: none; }
+section.on { display: block; }
+.grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; min-width: 0; }
+.card h3 { font-size: 14.5px; font-weight: 600; margin: 0 0 8px; }
+.card p.hint { margin: -4px 0 8px; color: var(--muted); font-size: 12px; }
+.w2 { grid-column: span 2; } .w3 { grid-column: span 3; } .w6 { grid-column: span 6; }
+.w9 { grid-column: span 9; } .w12 { grid-column: span 12; }
+@media (max-width: 1100px) { .w2 { grid-column: span 4; } .w3, .w6, .w9 { grid-column: span 12; } }
+@media (max-width: 640px) { .w2 { grid-column: span 6; } main, header, nav { padding-left: 12px; padding-right: 12px; } }
+.chart { height: 340px; } .chart.s { height: 280px; } .chart.l { height: 440px; } .chart.xl { height: 620px; }
+.kpi .name { color: var(--muted); font-size: 12.5px; }
+.kpi .val { font-size: 30px; font-weight: 600; margin: 6px 0 2px; }
+.kpi .cmp { font-size: 12.5px; color: var(--muted); }
+.kpi .delta { font-weight: 600; margin-left: 6px; }
+.up { color: var(--up); } .down { color: var(--down); }
+.note { color: var(--muted); font-size: 13px; }
+.note b, .note strong { color: var(--text); }
+.tbl { overflow: auto; max-height: 520px; }
+table { width: 100%; border-collapse: collapse; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+th, td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+th { position: sticky; top: 0; background: var(--panel2); color: var(--muted); font-weight: 500; }
+th:first-child, td:first-child, td.l, th.l { text-align: left; }
+tr:hover td { background: rgba(212, 173, 120, .06); }
+input.search { background: var(--panel2); border: 1px solid var(--border); color: var(--text); border-radius: 6px;
+  padding: 6px 10px; font: inherit; font-size: 13px; width: 260px; margin-bottom: 8px; }
+.md h4 { margin: 18px 0 6px; font-size: 14px; color: var(--gold); }
+.md table { max-width: 900px; } .md td, .md th { text-align: left; white-space: normal; }
+.md p, .md li { color: var(--muted); font-size: 13px; }
+footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px; }
+</style>
+</head>
+<body>
+<header>
+  <img src="vc-logo.svg" alt="VC Analytics">
+  <h1>Sales report</h1>
+  <span class="sub" id="period"></span>
+  <span class="right">static snapshot of the Superset dashboard ·
+    <a href="https://github.com/choodnovsky/data_stand_dbt_cube_superset">source on GitHub</a></span>
+</header>
+<nav id="tabs"></nav>
+<main>
+
+<section id="overview">
+  <div class="grid" id="kpis"></div>
+  <div class="grid">
+    <div class="card w6"><h3>Revenue (net) by traffic source</h3><div class="chart" id="c_traffic"></div></div>
+    <div class="card w3"><h3>Buyers by gender and age</h3><div class="chart" id="c_buyers"></div></div>
+    <div class="card w3"><h3>Net revenue share</h3><div class="chart" id="c_share"></div></div>
+  </div>
+  <div class="grid"><div class="card w12 note">
+    <h3>Sales report — overview</h3>
+    Synthetic e-commerce store, <b>2019 → yesterday</b>, refreshed daily (new orders + status changes).
+    Pipeline: ClickHouse → dbt (raw → bronze → silver → gold / cube) → Cube semantic layer → Superset.
+    Every number is a Cube measure, so the same metric means the same thing everywhere.
+    This page is a <b>static snapshot</b>: data exported from Cube by <code>scripts/build_demo.py</code>
+    and drawn with ECharts — 12 full months, KPIs compared with the same 12 months a year earlier.
+    The live dashboard (filters, grain, cross-filters) runs in Superset; see the README.
+  </div></div>
+</section>
+
+<section id="sales">
+  <div class="grid"><div class="card w12"><h3>Revenue: gross, net, net cumulative</h3>
+    <div class="chart l" id="c_mix"></div></div></div>
+  <div class="grid">
+    <div class="card w6"><h3>Top 10 categories by margin (net)</h3><div class="chart l" id="c_catmargin"></div></div>
+    <div class="card w6"><h3>Brands: revenue funnel</h3><p class="hint">Top 20 brands by net revenue</p>
+      <div class="tbl" id="t_brands"></div></div>
+  </div>
+  <div class="grid">
+    <div class="card w6"><h3>Top 10 countries by revenue (net)</h3><div class="chart" id="c_country"></div></div>
+    <div class="card w6"><h3>Item status mix</h3><div class="chart" id="c_status"></div></div>
+  </div>
+  <div class="grid">
+    <div class="card w6"><h3>Revenue (net): department → category</h3><div class="chart l" id="c_tree"></div></div>
+    <div class="card w6"><h3>Categories: price vs margin</h3>
+      <p class="hint">X — avg item price, Y — margin % (net), size — net revenue</p><div class="chart l" id="c_bubble"></div></div>
+  </div>
+  <div class="grid"><div class="card w12"><h3>Revenue (net): category × month</h3>
+    <p class="hint">Colour is normalised within each row — the peak month of every category, whatever its size</p>
+    <div class="chart xl" id="c_heat"></div></div></div>
+</section>
+
+<section id="logistics">
+  <div class="grid">
+    <div class="card w3 kpi" id="k_delivery"></div>
+    <div class="card w9"><h3>Delivery days and return rate</h3><div class="chart s" id="c_delivery"></div></div>
+  </div>
+  <div class="grid">
+    <div class="card w6"><h3>Distribution centers</h3><div class="tbl" id="t_dc"></div></div>
+    <div class="card w6"><h3>Return rate by category</h3><div class="chart l" id="c_retcat"></div></div>
+  </div>
+  <div class="grid"><div class="card w12"><h3>Item status share over time</h3>
+    <div class="chart" id="c_statusmonth"></div></div></div>
+</section>
+
+<section id="cohorts">
+  <div class="grid">
+    <div class="card w6"><h3>ARPU by cohort</h3><p class="hint">Monthly cohorts by first purchase; cumulative net revenue per buyer</p>
+      <div class="chart" id="c_arpu"></div></div>
+    <div class="card w6"><h3>Churn rate by cohort</h3><p class="hint">No purchase for &gt; 90 days; the last three months are still forming</p>
+      <div class="chart" id="c_churn"></div></div>
+  </div>
+  <div class="grid"><div class="card w12"><h3>New buyers by traffic source</h3><div class="chart" id="c_newbuyers"></div></div></div>
+  <div class="grid">
+    <div class="card w6"><h3>Window retention</h3><p class="hint">Share of the cohort that bought again on days 1…N; empty — day N not reached yet</p>
+      <div class="tbl" id="t_ret"></div></div>
+    <div class="card w6"><h3>ARPU by horizon</h3><p class="hint">Net revenue per buyer on days 0…N</p>
+      <div class="tbl" id="t_arpu"></div></div>
+  </div>
+</section>
+
+<section id="abc">
+  <div class="grid"><div class="card w12 note">
+    <b>ABC-XYZ — snapshot.</b> Brands with sales in the last 12 full months (sold = item not Cancelled / Returned).
+    <b>ABC</b> — contribution to net revenue: A = brands making the first 80%, B = next 15%, C = last 5%.
+    <b>XYZ</b> — stability of monthly unit sales, coefficient of variation: X ≤ 25% (steady), Y ≤ 50%, Z &gt; 50% (erratic).
+  </div></div>
+  <div class="grid">
+    <div class="card w6"><h3>ABC × XYZ: brands</h3><div class="chart s" id="c_abc_n"></div></div>
+    <div class="card w6"><h3>ABC × XYZ: revenue share</h3><div class="chart s" id="c_abc_s"></div></div>
+  </div>
+  <div class="grid"><div class="card w12"><h3>Brands: demand stability vs revenue</h3>
+    <p class="hint">X — demand CV (lower = steadier), Y — net revenue (log scale), size — units, colour — ABC class</p>
+    <div class="chart l" id="c_abc_scatter"></div></div></div>
+  <div class="grid"><div class="card w12"><h3>Brands: ABC-XYZ classes</h3>
+    <input class="search" id="abc_search" placeholder="Search brand, class, category…">
+    <div class="tbl" id="t_abc"></div></div></div>
+</section>
+
+<section id="rfm">
+  <div class="grid"><div class="card w12 note">
+    <b>RFM — snapshot.</b> Every buyer with at least one kept item, whole history.
+    <b>R</b> — days since last purchase (quintiles, recent → 5), <b>F</b> — orders (1, 2, 3, 4, 5+ → 1…5),
+    <b>M</b> — net revenue (quintiles, more → 5). Segment = R × F map (see <i>Formulas description</i>).
+  </div></div>
+  <div class="grid">
+    <div class="card w6"><h3>Buyers by RFM segment</h3><div class="chart" id="c_rfm_tree"></div></div>
+    <div class="card w6"><h3>Revenue share by RFM segment</h3><div class="chart" id="c_rfm_share"></div></div>
+  </div>
+  <div class="grid">
+    <div class="card w6"><h3>Buyers: R score (rows) × F score (columns)</h3><div class="chart" id="c_rfm_n"></div></div>
+    <div class="card w6"><h3>Revenue per buyer: R score (rows) × F score (columns)</h3><div class="chart" id="c_rfm_m"></div></div>
+  </div>
+  <div class="grid"><div class="card w12"><h3>RFM segments</h3><div class="tbl" id="t_rfm"></div></div></div>
+</section>
+
+<section id="formulas"><div class="grid"><div class="card w12 md">
+  <h4>Revenue funnel (Sales)</h4>
+  <table><tr><th>Metric</th><th>Formula</th></tr>
+    <tr><td>Revenue (gross)</td><td>Σ sale_price of all ordered items</td></tr>
+    <tr><td>Cancelled / Returned Revenue</td><td>Σ sale_price, item status = Cancelled / Returned</td></tr>
+    <tr><td><b>Revenue (net)</b></td><td>Revenue (gross) − Cancelled − Returned</td></tr>
+    <tr><td>Cost (net)</td><td>Σ product cost of net items</td></tr>
+    <tr><td><b>Margin (net)</b></td><td>Revenue (net) − Cost (net)</td></tr>
+    <tr><td>Margin % (net)</td><td>Margin (net) / Revenue (net)</td></tr>
+    <tr><td>Net Revenue Share</td><td>Revenue (net) / Revenue (gross)</td></tr></table>
+  <p>Gross and net never mix: Revenue (net) − Cost (gross) is wrong — it subtracts the cost of items that are already gone.</p>
+  <h4>Orders and logistics</h4>
+  <table><tr><th>Metric</th><th>Formula</th></tr>
+    <tr><td>Orders / Buyers</td><td>count distinct order_id / user_id</td></tr>
+    <tr><td>AOV</td><td>Revenue (gross) / Orders</td></tr>
+    <tr><td>Return Rate</td><td>Returned items / all items</td></tr>
+    <tr><td>Avg Delivery Days</td><td>avg days from shipped_at to delivered_at, delivered items only</td></tr></table>
+  <h4>Cohorts (day 0 = first purchase)</h4>
+  <table><tr><th>Metric</th><th>Formula</th></tr>
+    <tr><td>Cohort Size</td><td>buyers whose first purchase falls in the period</td></tr>
+    <tr><td>Window Retention DN</td><td>share that bought at least once on days 1…N</td></tr>
+    <tr><td>ARPU DN</td><td>net revenue of the cohort on days 0…N / buyers</td></tr>
+    <tr><td>Churn Rate</td><td>buyers with no purchase for &gt; 90 days / buyers who first bought ≥ 90 days ago</td></tr></table>
+  <p><b>Maturity:</b> DN metrics count only buyers for whom day N has already happened; if nobody has reached it, the value is empty.</p>
+  <h4>ABC-XYZ (brands, snapshot)</h4>
+  <table><tr><th>Metric</th><th>Formula</th></tr>
+    <tr><td>Window</td><td>12 full calendar months before the month of the last order</td></tr>
+    <tr><td>ABC</td><td>brands sorted by net revenue; cumulative share ≤ 80% → A, ≤ 95% → B, rest → C</td></tr>
+    <tr><td>Demand CV</td><td>std / mean of monthly units over 12 months (months without sales = 0)</td></tr>
+    <tr><td>XYZ</td><td>CV ≤ 25% → X, ≤ 50% → Y, &gt; 50% → Z</td></tr></table>
+  <h4>RFM (buyers, snapshot)</h4>
+  <table><tr><th>Segment</th><th>R</th><th>F</th></tr>
+    <tr><td>Champions</td><td>5</td><td>4–5</td></tr><tr><td>Loyal</td><td>3–4</td><td>4–5</td></tr>
+    <tr><td>Potential loyalists</td><td>4–5</td><td>2–3</td></tr><tr><td>New customers</td><td>5</td><td>1</td></tr>
+    <tr><td>Promising</td><td>4</td><td>1</td></tr><tr><td>Need attention</td><td>3</td><td>3</td></tr>
+    <tr><td>About to sleep</td><td>3</td><td>1–2</td></tr><tr><td>At risk</td><td>1–2</td><td>3–4</td></tr>
+    <tr><td>Cannot lose them</td><td>1–2</td><td>5</td></tr><tr><td>Hibernating</td><td>2</td><td>1–2</td></tr>
+    <tr><td>Lost</td><td>1</td><td>1–2</td></tr></table>
+  <p>R — quintiles of days since last purchase (recent → 5); F — orders 1, 2, 3, 4, 5+; M — quintiles of lifetime net revenue.</p>
+</div></div></section>
+
+</main>
+<footer id="foot"></footer>
+
+<script>
+const D = window.DEMO;
+// палитра Superset (supersetColors) — как на дашборде
+const PAL = ['#1FA8C9', '#454E7C', '#5AC189', '#FF7F44', '#666666', '#E04355', '#FCC700', '#A868B7',
+             '#3CCCCB', '#A38F79', '#8FD3E4', '#A1A6BD', '#ACE1C4', '#FEC0A1', '#B2B2B2', '#EFA1AA'];
+const GOLD = '#D4AD78', MUTED = '#9C9AA8', TEXT = '#ECE9E4', GRIDC = '#34343F';
+const HEAT = ['#2B2B36', '#5B4C38', '#A98A5E', '#D4AD78', '#F2D9B0'];
+
+// --- форматы ---
+const smart = v => v == null ? '' : Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(Math.abs(v) >= 1e7 ? 1 : 2) + 'M'
+  : Math.abs(v) >= 1e3 ? (v / 1e3).toFixed(Math.abs(v) >= 1e4 ? 0 : 1) + 'k' : (+v).toFixed(v % 1 ? 1 : 0);
+const pct = (v, d = 1) => v == null ? '' : (v * 100).toFixed(d) + '%';
+const int = v => v == null ? '' : Math.round(v).toLocaleString('en-US');
+const dec = (v, d = 2) => v == null ? '' : (+v).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
+const mon = s => new Date(s + '-01T00:00:00').toLocaleString('en-US', {month: 'short', year: '2-digit'});
+const uniq = a => [...new Set(a)];
+const sum = (a, f) => a.reduce((s, r) => s + (f(r) || 0), 0);
+
+// --- общий вид ECharts ---
+const BASE = {
+  textStyle: {fontFamily: 'Montserrat, Helvetica, Arial, sans-serif', color: TEXT},
+  color: PAL, backgroundColor: 'transparent', animationDuration: 700,
+  tooltip: {backgroundColor: '#2B2B36', borderColor: '#45454F', textStyle: {color: TEXT, fontSize: 12}},
+  legend: {textStyle: {color: MUTED, fontSize: 11}, icon: 'roundRect', itemWidth: 12, itemHeight: 8, top: 0, type: 'scroll'},
+  grid: {left: 8, right: 16, top: 34, bottom: 8, containLabel: true},
+};
+const axis = (extra = {}) => ({axisLine: {lineStyle: {color: GRIDC}}, axisLabel: {color: MUTED, fontSize: 11},
+  splitLine: {lineStyle: {color: GRIDC}}, ...extra});
+// горизонтальные бары и тепловые карты с длинными подписями: место под подписи — явным отступом,
+// автоподбор (containLabel) меряет текст до загрузки веб-шрифта и обрезает длинные имена
+const HGRID = left => ({left, right: 56, top: 8, bottom: 24, containLabel: false});
+const charts = {};
+function draw(id, opt) {
+  const el = document.getElementById(id);
+  const c = charts[id] || (charts[id] = echarts.init(el, null, {renderer: 'canvas'}));
+  const o = Object.assign({}, BASE, opt);
+  if (!opt.legend && (opt.series || []).length === 1) o.legend = {show: false};
+  c.setOption(o, true);
+}
+function table(id, cols, rows) {
+  const th = cols.map(c => `<th class="${c.l ? 'l' : ''}">${c.t}</th>`).join('');
+  const tr = rows.map(r => '<tr>' + cols.map(c => {
+    const v = c.f ? c.f(r[c.k], r) : r[c.k];
+    const bg = c.bg ? c.bg(r[c.k], r) : '';
+    return `<td class="${c.l ? 'l' : ''}" style="${bg}">${v ?? ''}</td>`;
+  }).join('') + '</tr>').join('');
+  document.getElementById(id).innerHTML = `<table><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table>`;
+}
+const shade = (v, max) => v == null ? '' : `background: rgba(212,173,120,${(0.08 + 0.55 * v / max).toFixed(2)})`;
+function heat(id, xs, ys, cells, fmt, opts = {}) {
+  const vals = cells.map(c => c[2]).filter(v => v != null);
+  draw(id, {
+    tooltip: {...BASE.tooltip, formatter: p => `${ys[p.value[1]]} · ${xs[p.value[0]]}: <b>${fmt(p.value[3] ?? p.value[2])}</b>`},
+    grid: opts.left ? {left: opts.left, right: 12, top: 8, bottom: 28, containLabel: false}
+                    : {left: 8, right: 12, top: 8, bottom: opts.bottom ?? 8, containLabel: true},
+    xAxis: axis({type: 'category', data: xs, splitArea: {show: false}, splitLine: {show: false},
+      name: opts.xname, nameLocation: 'middle', nameGap: 26, nameTextStyle: {color: MUTED},
+      axisLabel: {color: MUTED, fontSize: 11, rotate: opts.rotate || 0}}),
+    yAxis: axis({type: 'category', data: ys, splitLine: {show: false},
+      name: opts.yname, nameLocation: 'middle', nameGap: 26, nameTextStyle: {color: MUTED}}),
+    visualMap: {show: false, min: Math.min(...vals), max: Math.max(...vals), dimension: 2, inRange: {color: HEAT}},
+    series: [{type: 'heatmap', data: cells, itemStyle: {borderColor: '#1C1C24', borderWidth: 2},
+      label: {show: opts.labels !== false, color: '#fff', textBorderColor: '#1C1C24', textBorderWidth: 2, fontSize: 12,
+              formatter: p => fmt(p.value[3] ?? p.value[2])}}],
+  });
+}
+
+// ---------------- Overview ----------------
+function overview() {
+  const k = D.kpi, kp = [
+    ['Gross revenue', 'revenue', smart], ['Net revenue', 'net_revenue', smart], ['Net margin %', 'net_margin_pct', pct],
+    ['Orders', 'orders_count', smart], ['Average check', 'avg_check', v => dec(v, 1)], ['Return rate', 'return_rate', pct, true]];
+  document.getElementById('kpis').innerHTML = kp.map(([name, m, f, inv]) => {
+    const c = k.cur[m], p = k.prev[m], d = p ? c / p - 1 : null;
+    const good = d == null ? '' : (d >= 0) !== !!inv ? 'up' : 'down';
+    return `<div class="card w2 kpi"><div class="name">${name}</div><div class="val">${f(c)}</div>
+      <div class="cmp">prev 12m ${f(p)}<span class="delta ${good}">${d == null ? '' : (d >= 0 ? '+' : '') + (d * 100).toFixed(1) + '%'}</span></div></div>`;
+  }).join('');
+
+  const months = uniq(D.traffic.map(r => r.order_created_at)).sort();
+  const src = uniq(D.traffic.map(r => r.traffic_source));
+  src.sort((a, b) => sum(D.traffic.filter(r => r.traffic_source === b), r => r.net_revenue)
+                   - sum(D.traffic.filter(r => r.traffic_source === a), r => r.net_revenue));
+  draw('c_traffic', {
+    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: smart},
+    xAxis: axis({type: 'category', boundaryGap: false, data: months.map(mon), splitLine: {show: false}}),
+    yAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}}),
+    series: src.map(s => ({name: s, type: 'line', stack: 't', areaStyle: {opacity: .7}, symbol: 'none', smooth: .2,
+      data: months.map(m => (D.traffic.find(r => r.order_created_at === m && r.traffic_source === s) || {}).net_revenue)})),
+  });
+
+  const g = uniq(D.buyers.map(r => r.gender)).sort();
+  draw('c_buyers', {
+    tooltip: {...BASE.tooltip, formatter: p => `${p.treePathInfo.slice(1).map(t => t.name).join(' · ')}: <b>${int(p.value)}</b>`},
+    series: [{type: 'sunburst', radius: ['18%', '92%'], sort: null, itemStyle: {borderColor: '#24242E', borderWidth: 2},
+      label: {color: '#fff', fontSize: 10, minAngle: 8},
+      levels: [{}, {label: {rotate: 0, fontSize: 12}}, {label: {rotate: 'tangential'}}],
+      data: g.map((x, i) => ({name: x === 'M' ? 'Men' : 'Women', itemStyle: {color: PAL[i ? 0 : 1]},
+        children: D.buyers.filter(r => r.gender === x).sort((a, b) => a.age_group < b.age_group ? -1 : 1)
+          .map((r, j) => ({name: r.age_group, value: r.buyers, itemStyle: {color: PAL[(j + 2) % PAL.length]}}))}))}],
+  });
+
+  draw('c_share', {
+    series: [{type: 'gauge', min: 0, max: 1, startAngle: 225, endAngle: -45, radius: '95%',
+      progress: {show: true, width: 14, itemStyle: {color: GOLD}}, axisLine: {lineStyle: {width: 14, color: [[1, '#34343F']]}},
+      pointer: {width: 4, length: '55%', itemStyle: {color: GOLD}}, splitLine: {show: false},
+      axisTick: {show: false}, axisLabel: {color: MUTED, fontSize: 10, distance: 20, formatter: v => Math.round(v * 100) % 20 === 0 ? pct(v, 0) : ''},
+      detail: {formatter: v => pct(v), color: TEXT, fontSize: 24, offsetCenter: [0, '45%']},
+      data: [{value: D.kpi.cur.net_revenue_share}]}],
+  });
+}
+
+// ---------------- Sales ----------------
+function sales() {
+  const m = D.monthly; let cum = 0;
+  draw('c_mix', {
+    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: smart},
+    xAxis: axis({type: 'category', data: m.map(r => mon(r.order_created_at)), splitLine: {show: false}}),
+    yAxis: [axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}}),
+            axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}, splitLine: {show: false}})],
+    series: [
+      {name: 'Revenue (gross)', type: 'bar', data: m.map(r => r.revenue), itemStyle: {color: '#1FA8C9', borderRadius: [3, 3, 0, 0]}},
+      {name: 'Revenue (net)', type: 'bar', data: m.map(r => r.net_revenue), itemStyle: {color: '#5AC189', borderRadius: [3, 3, 0, 0]}},
+      {name: 'Revenue (net, cumulative)', type: 'line', yAxisIndex: 1, symbol: 'none', smooth: .2,
+       lineStyle: {color: GOLD, width: 2}, itemStyle: {color: GOLD}, areaStyle: {color: 'rgba(212,173,120,.12)'},
+       data: m.map(r => (cum += r.net_revenue))}],
+  });
+
+  // категории: суммируем по отделам
+  const byCat = {};
+  D.categories.forEach(r => { const c = byCat[r.category] ||= {category: r.category, count: 0, returned_count: 0, revenue: 0, net_revenue: 0, net_margin: 0};
+    ['count', 'returned_count', 'revenue', 'net_revenue', 'net_margin'].forEach(k => c[k] += r[k]); });
+  const cats = Object.values(byCat);
+  const top = [...cats].sort((a, b) => b.net_margin - a.net_margin).slice(0, 10).reverse();
+  draw('c_catmargin', {
+    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: smart}, grid: HGRID(190),
+    xAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}}),
+    yAxis: axis({type: 'category', data: top.map(r => r.category), splitLine: {show: false}}),
+    series: [{type: 'bar', name: 'Margin (net)', data: top.map(r => r.net_margin), colorBy: 'data',
+      itemStyle: {borderRadius: [0, 3, 3, 0]}, label: {show: true, position: 'right', color: MUTED, formatter: p => smart(p.value)}}],
+  });
+
+  table('t_brands', [
+    {t: 'Brand', k: 'brand', l: 1}, {t: 'Orders', k: 'orders_count', f: int}, {t: 'Gross', k: 'revenue', f: int},
+    {t: 'Cancelled', k: 'cancelled_revenue', f: int}, {t: 'Returned', k: 'returned_revenue', f: int},
+    {t: 'Net', k: 'net_revenue', f: int}, {t: 'Cost (net)', k: 'net_cost', f: int},
+    {t: 'Margin (net)', k: 'net_margin', f: int}, {t: 'Margin %', k: 'net_margin_pct', f: v => pct(v)}], D.brands);
+
+  const ct = [...D.countries].reverse();
+  draw('c_country', {
+    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: smart}, grid: HGRID(110),
+    xAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}}),
+    yAxis: axis({type: 'category', data: ct.map(r => r.country), splitLine: {show: false}}),
+    series: [{type: 'bar', data: ct.map(r => r.net_revenue), colorBy: 'data', itemStyle: {borderRadius: [0, 3, 3, 0]},
+      label: {show: true, position: 'right', color: MUTED, formatter: p => smart(p.value)}}],
+  });
+
+  const st = [...D.status].sort((a, b) => b.count - a.count), stTotal = sum(st, r => r.count);
+  draw('c_status', {
+    tooltip: {...BASE.tooltip, formatter: p => `${p.name}: <b>${int(p.value)}</b> (${p.percent}%)`},
+    legend: {...BASE.legend, orient: 'vertical', right: 0, top: 'middle'},
+    series: [{type: 'pie', radius: ['42%', '72%'], center: ['42%', '52%'], itemStyle: {borderColor: '#24242E', borderWidth: 2},
+      label: {color: MUTED, formatter: p => `${p.name}\n${p.percent}%`},
+      data: st.map(r => ({name: r.item_status, value: r.count}))}],
+    graphic: [{type: 'text', left: '42%', top: '49%', style: {text: smart(stTotal), fill: TEXT, fontSize: 18, fontWeight: 600, textAlign: 'center'}}],
+  });
+
+  const depts = uniq(D.categories.map(r => r.department)).sort();
+  draw('c_tree', {
+    tooltip: {...BASE.tooltip, formatter: p => `${p.treePathInfo.slice(1).map(t => t.name).join(' → ')}: <b>${smart(p.value)}</b>`},
+    series: [{type: 'treemap', roam: false, nodeClick: false, breadcrumb: {show: false}, width: '100%', height: '100%',
+      upperLabel: {show: true, height: 22, color: TEXT, fontWeight: 600},
+      label: {color: '#fff', fontSize: 11, formatter: p => `${p.name}\n${smart(p.value)}`},
+      levels: [{itemStyle: {borderColor: '#24242E', borderWidth: 3, gapWidth: 3}}, {itemStyle: {borderColor: '#24242E', borderWidth: 1, gapWidth: 1}}],
+      data: depts.map((d, i) => ({name: d, itemStyle: {color: PAL[i]},
+        children: D.categories.filter(r => r.department === d).map(r => ({name: r.category, value: r.net_revenue}))}))}],
+  });
+
+  const maxRev = Math.max(...D.categories.map(r => r.net_revenue));
+  draw('c_bubble', {
+    tooltip: {...BASE.tooltip, formatter: p => `<b>${p.value[3]}</b> (${p.seriesName})<br>avg price ${dec(p.value[0], 1)}<br>
+      margin % ${pct(p.value[1])}<br>net revenue ${smart(p.value[2])}`},
+    xAxis: axis({type: 'value', scale: true, name: 'Avg item price', nameLocation: 'middle', nameGap: 28, nameTextStyle: {color: MUTED}}),
+    yAxis: axis({type: 'value', scale: true, axisLabel: {color: MUTED, formatter: v => pct(v, 0)},
+      name: 'Margin % (net)', nameLocation: 'middle', nameGap: 44, nameTextStyle: {color: MUTED}}),
+    grid: {left: 20, right: 20, top: 34, bottom: 30, containLabel: true},
+    series: depts.map(d => ({name: d, type: 'scatter', itemStyle: {opacity: .7},
+      symbolSize: v => 8 + 42 * Math.sqrt(v[2] / maxRev),
+      data: D.categories.filter(r => r.department === d)
+        .map(r => [r.revenue / r.count, r.net_margin / r.net_revenue, r.net_revenue, r.category])})),
+  });
+
+  const hm = uniq(D.category_month.map(r => r.order_created_at)).sort();
+  const hc = [...cats].sort((a, b) => a.net_revenue - b.net_revenue).map(r => r.category);
+  const cells = [];
+  hc.forEach((c, yi) => { const rs = D.category_month.filter(r => r.category === c), mx = Math.max(...rs.map(r => r.net_revenue));
+    hm.forEach((m, xi) => { const r = rs.find(q => q.order_created_at === m); if (r) cells.push([xi, yi, r.net_revenue / mx, r.net_revenue]); }); });
+  heat('c_heat', hm.map(mon), hc, cells, smart, {labels: false, left: 200});
+}
+
+// ---------------- Logistics ----------------
+function logistics() {
+  const k = D.kpi;
+  document.getElementById('k_delivery').innerHTML = `<div class="name">Avg delivery days</div>
+    <div class="val">${dec(k.cur.avg_delivery_days)}</div><div class="cmp">shipped → delivered, delivered items only</div>
+    <div class="cmp">prev 12m ${dec(k.prev.avg_delivery_days)}</div>`;
+  const m = D.monthly;
+  draw('c_delivery', {
+    tooltip: {...BASE.tooltip, trigger: 'axis'},
+    xAxis: axis({type: 'category', data: m.map(r => mon(r.order_created_at)), splitLine: {show: false}}),
+    yAxis: [axis({type: 'value', scale: true, axisLabel: {color: MUTED, formatter: v => dec(v, 2)}}),
+            axis({type: 'value', axisLabel: {color: MUTED, formatter: v => pct(v, 0)}, splitLine: {show: false}})],
+    series: [
+      {name: 'Return rate', type: 'bar', yAxisIndex: 1, data: m.map(r => r.return_rate), itemStyle: {color: '#454E7C', borderRadius: [3, 3, 0, 0]},
+       tooltip: {valueFormatter: v => pct(v)}},
+      {name: 'Avg delivery days', type: 'line', data: m.map(r => r.avg_delivery_days), lineStyle: {color: GOLD, width: 2},
+       itemStyle: {color: GOLD}, symbolSize: 6, tooltip: {valueFormatter: v => dec(v, 2)}}],
+  });
+
+  const dmax = Math.max(...D.dc.map(r => r.return_rate));
+  table('t_dc', [
+    {t: 'Distribution center', k: 'distribution_center_name', l: 1}, {t: 'Items', k: 'count', f: int},
+    {t: 'Delivery days', k: 'avg_delivery_days', f: v => dec(v)}, {t: 'Returned', k: 'returned_count', f: int},
+    {t: 'Return rate', k: 'return_rate', f: v => pct(v), bg: v => shade(v, dmax)},
+    {t: 'Revenue (net)', k: 'net_revenue', f: int}], D.dc);
+
+  const byCat = {};
+  D.categories.forEach(r => { const c = byCat[r.category] ||= {category: r.category, count: 0, ret: 0};
+    c.count += r.count; c.ret += r.returned_count; });
+  const rc = Object.values(byCat).map(r => ({...r, rate: r.ret / r.count})).sort((a, b) => b.rate - a.rate).slice(0, 15).reverse();
+  draw('c_retcat', {
+    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: v => pct(v, 2)}, grid: HGRID(190),
+    xAxis: axis({type: 'value', scale: true, axisLabel: {color: MUTED, formatter: v => pct(v, 1)}}),
+    yAxis: axis({type: 'category', data: rc.map(r => r.category), splitLine: {show: false}}),
+    series: [{type: 'bar', data: rc.map(r => r.rate), itemStyle: {color: '#E04355', borderRadius: [0, 3, 3, 0]},
+      label: {show: true, position: 'right', color: MUTED, formatter: p => pct(p.value)}}],
+  });
+
+  const months = uniq(D.status_month.map(r => r.order_created_at)).sort();
+  const sts = uniq(D.status_month.map(r => r.item_status)).sort();
+  const tot = Object.fromEntries(months.map(mm => [mm, sum(D.status_month.filter(r => r.order_created_at === mm), r => r.count)]));
+  draw('c_statusmonth', {
+    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: v => pct(v)},
+    xAxis: axis({type: 'category', boundaryGap: false, data: months.map(mon), splitLine: {show: false}}),
+    yAxis: axis({type: 'value', max: 1, axisLabel: {color: MUTED, formatter: v => pct(v, 0)}}),
+    series: sts.map(s => ({name: s, type: 'line', stack: 's', areaStyle: {opacity: .75}, symbol: 'none',
+      data: months.map(mm => ((D.status_month.find(r => r.order_created_at === mm && r.item_status === s) || {}).count || 0) / tot[mm])})),
+  });
+}
+
+// ---------------- Cohorts ----------------
+function cohorts() {
+  const c = D.cohorts, hz = D.horizons, lab = h => 'D' + String(h).padStart(3, '0');
+  draw('c_arpu', {
+    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: v => v == null ? '—' : dec(v, 1)},
+    xAxis: axis({type: 'category', data: c.map(r => mon(r.cohort_date)), splitLine: {show: false}}),
+    yAxis: axis({type: 'value', axisLabel: {color: MUTED}}),
+    series: [...hz].reverse().map(h => ({name: 'ARPU ' + lab(h), type: 'line', symbol: 'circle', symbolSize: 4,
+      data: c.map(r => r['arpu_d' + h])})),
+  });
+  draw('c_churn', {
+    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: v => pct(v)},
+    xAxis: axis({type: 'category', data: c.map(r => mon(r.cohort_date)), splitLine: {show: false}}),
+    yAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: v => pct(v, 0)}}),
+    series: [{name: 'Churn rate', type: 'bar', data: c.map(r => r.churn_rate), itemStyle: {color: '#A868B7', borderRadius: [3, 3, 0, 0]}}],
+  });
+  const nb = D.new_buyers, months = uniq(nb.map(r => r.cohort_date)).sort(), src = uniq(nb.map(r => r.traffic_source));
+  src.sort((a, b) => sum(nb.filter(r => r.traffic_source === b), r => r.cohort_size) - sum(nb.filter(r => r.traffic_source === a), r => r.cohort_size));
+  draw('c_newbuyers', {
+    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: int},
+    xAxis: axis({type: 'category', data: months.map(mon), splitLine: {show: false}}),
+    yAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}}),
+    series: src.map(s => ({name: s, type: 'bar', stack: 'n',
+      data: months.map(m => (nb.find(r => r.cohort_date === m && r.traffic_source === s) || {}).cohort_size)})),
+  });
+  const rmax = Math.max(...c.map(r => r['retention_window_d' + hz[hz.length - 1]] || 0));
+  const amax = Math.max(...c.map(r => r['arpu_d' + hz[hz.length - 1]] || 0));
+  const rows = [...c].reverse();
+  table('t_ret', [{t: 'Cohort', k: 'cohort_date', l: 1, f: mon}, {t: 'Size', k: 'cohort_size', f: int},
+    ...hz.map(h => ({t: lab(h), k: 'retention_window_d' + h, f: v => pct(v), bg: v => shade(v, rmax)}))], rows);
+  table('t_arpu', [{t: 'Cohort', k: 'cohort_date', l: 1, f: mon}, {t: 'Size', k: 'cohort_size', f: int},
+    ...hz.map(h => ({t: lab(h), k: 'arpu_d' + h, f: v => v == null ? '' : dec(v, 1), bg: v => shade(v, amax)}))], rows);
+}
+
+// ---------------- ABC-XYZ ----------------
+function abc() {
+  const xs = ['X', 'Y', 'Z'], ys = ['C', 'B', 'A'];
+  const cell = (m) => D.abc_matrix.map(r => [xs.indexOf(r.xyz_class), ys.indexOf(r.abc_class), r[m]]);
+  heat('c_abc_n', xs, ys, cell('brands'), int, {xname: 'XYZ', yname: 'ABC', bottom: 20});
+  heat('c_abc_s', xs, ys, cell('revenue_share'), v => pct(v), {xname: 'XYZ', yname: 'ABC', bottom: 20});
+
+  const B = D.abc_brands;
+  const rows = B.rows.map(r => Object.fromEntries(B.cols.map((c, i) => [c, r[i]])));
+  const maxU = Math.max(...rows.map(r => r.units)), cls = {A: GOLD, B: '#5AC189', C: '#8A93A8'};
+  draw('c_abc_scatter', {
+    tooltip: {...BASE.tooltip, formatter: p => `<b>${p.value[3]}</b> · ${p.value[4]}<br>CV ${dec(p.value[0])}<br>
+      net revenue ${smart(p.value[1])}<br>units ${int(p.value[2])}`},
+    grid: {left: 20, right: 24, top: 34, bottom: 30, containLabel: true},
+    xAxis: axis({type: 'value', name: 'Demand CV (lower = steadier)', nameLocation: 'middle', nameGap: 28,
+      nameTextStyle: {color: MUTED}, axisLabel: {color: MUTED, formatter: v => dec(v, 1)}}),
+    yAxis: axis({type: 'log', min: 1, axisLabel: {color: MUTED, formatter: smart}, name: 'Revenue (net, 12m)',
+      nameLocation: 'middle', nameGap: 48, nameTextStyle: {color: MUTED}}),
+    series: ['A', 'B', 'C'].map(k => ({name: k, type: 'scatter', large: false,
+      itemStyle: {color: cls[k], opacity: k === 'A' ? .85 : .55},
+      symbolSize: v => 4 + 18 * Math.sqrt(v[2] / maxU),
+      data: rows.filter(r => r.abc_xyz_class[0] === k).map(r => [r.demand_cv, Math.max(r.net_revenue, 1), r.units, r.brand, r.abc_xyz_class])})),
+  });
+
+  const cols = [{t: '#', k: 'rank'}, {t: 'Brand', k: 'brand', l: 1}, {t: 'ABC-XYZ', k: 'abc_xyz_class', l: 1},
+    {t: 'Department', k: 'department', l: 1}, {t: 'Category', k: 'category', l: 1},
+    {t: 'Revenue (net, 12m)', k: 'net_revenue', f: int}, {t: 'Share', k: 'revenue_share', f: v => pct(v, 2)},
+    {t: 'Units', k: 'units', f: int}, {t: 'Demand CV', k: 'demand_cv', f: v => dec(v)}];
+  rows.forEach((r, i) => r.rank = i + 1);
+  const render = q => {
+    q = q.trim().toLowerCase();
+    const hit = q ? rows.filter(r => [r.brand, r.abc_xyz_class, r.department, r.category].join(' ').toLowerCase().includes(q)) : rows;
+    table('t_abc', cols, hit.slice(0, 100));
+  };
+  const inp = document.getElementById('abc_search');
+  inp.placeholder = `Search ${rows.length.toLocaleString('en-US')} brands — name, class (AX), category…`;
+  inp.oninput = e => render(e.target.value);
+  render('');
+}
+
+// ---------------- RFM ----------------
+function rfm() {
+  const s = D.rfm_segments, col = Object.fromEntries(s.map((r, i) => [r.segment, PAL[i % PAL.length]]));
+  draw('c_rfm_tree', {
+    tooltip: {...BASE.tooltip, formatter: p => `${p.name}: <b>${int(p.value)}</b> buyers`},
+    series: [{type: 'treemap', roam: false, nodeClick: false, breadcrumb: {show: false}, width: '100%', height: '100%',
+      itemStyle: {borderColor: '#24242E', borderWidth: 2, gapWidth: 2},
+      label: {color: '#fff', fontSize: 12, formatter: p => `${p.name}\n${smart(p.value)}`},
+      data: s.map(r => ({name: r.segment, value: r.buyers, itemStyle: {color: col[r.segment]}}))}],
+  });
+  const sh = [...s].sort((a, b) => a.revenue_share - b.revenue_share);
+  draw('c_rfm_share', {
+    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: v => pct(v)}, grid: HGRID(130),
+    xAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: v => pct(v, 0)}}),
+    yAxis: axis({type: 'category', data: sh.map(r => r.segment), splitLine: {show: false}}),
+    series: [{type: 'bar', data: sh.map(r => ({value: r.revenue_share, itemStyle: {color: col[r.segment]}})),
+      itemStyle: {borderRadius: [0, 3, 3, 0]}, label: {show: true, position: 'right', color: MUTED, formatter: p => pct(p.value)}}],
+  });
+  const ax = ['1', '2', '3', '4', '5'];
+  const g = m => D.rfm_grid.map(r => [r.f_score - 1, r.r_score - 1, r[m]]);
+  heat('c_rfm_n', ax, ax, g('buyers'), smart, {xname: 'F score', yname: 'R score', bottom: 20});
+  heat('c_rfm_m', ax, ax, g('avg_monetary'), v => int(v), {xname: 'F score', yname: 'R score', bottom: 20});
+  const mx = Math.max(...s.map(r => r.revenue_share));
+  table('t_rfm', [{t: 'Segment', k: 'segment', l: 1}, {t: 'Buyers', k: 'buyers', f: int},
+    {t: 'Revenue share', k: 'revenue_share', f: v => pct(v), bg: v => shade(v, mx)},
+    {t: 'Avg days since purchase', k: 'avg_recency_days', f: int}, {t: 'Avg orders', k: 'avg_frequency', f: v => dec(v)},
+    {t: 'Avg revenue per buyer', k: 'avg_monetary', f: v => dec(v)}, {t: 'Revenue (net, lifetime)', k: 'monetary', f: int}], s);
+}
+
+// ---------------- вкладки ----------------
+const TABS = [['overview', 'Overview', overview], ['sales', 'Sales', sales], ['logistics', 'Logistics', logistics],
+  ['cohorts', 'Cohorts', cohorts], ['abc', 'ABC-XYZ', abc], ['rfm', 'RFM', rfm], ['formulas', 'Formulas description', null]];
+const done = {};
+function show(id) {
+  TABS.forEach(([t]) => { document.getElementById(t).classList.toggle('on', t === id);
+    document.querySelector(`nav button[data-t="${t}"]`).classList.toggle('on', t === id); });
+  const fn = TABS.find(t => t[0] === id)[2];
+  if (fn && !done[id]) { fn(); done[id] = true; }     // рисуем при первом показе: скрытому чарту ECharts не знает размер
+  Object.values(charts).forEach(c => c.resize());
+  history.replaceState(null, '', '#' + id);
+}
+document.getElementById('tabs').innerHTML = TABS.map(([t, n]) => `<button data-t="${t}">${n}</button>`).join('');
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => show(b.dataset.t));
+window.addEventListener('resize', () => Object.values(charts).forEach(c => c.resize()));
+window.addEventListener('hashchange', () => { const id = location.hash.slice(1); if (TABS.some(t => t[0] === id)) show(id); });
+
+const w = D.meta.window, p = D.meta.previous;
+document.getElementById('period').textContent =
+  `${mon(w[0].slice(0, 7))} – ${mon(w[1].slice(0, 7))} vs ${mon(p[0].slice(0, 7))} – ${mon(p[1].slice(0, 7))} · data as of ${D.meta.snapshot}`;
+document.getElementById('foot').textContent =
+  `Generated ${D.meta.generated} from Cube REST API by scripts/build_demo.py · ClickHouse + dbt + Cube + Superset`;
+const start = location.hash.slice(1);
+// canvas сам не запрашивает веб-шрифт: грузим Montserrat явно, иначе подписи меряются системным шрифтом и обрезаются
+Promise.all(['400 12px Montserrat', '600 12px Montserrat'].map(f => document.fonts.load(f))).catch(() => {})
+  .then(() => show(TABS.some(t => t[0] === start) ? start : 'overview'));
+</script>
+</body>
+</html>
