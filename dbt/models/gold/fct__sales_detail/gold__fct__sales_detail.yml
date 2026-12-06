@@ -7,7 +7,7 @@ models:
       Позиции обогащены атрибутами заказа, товара и пользователя через LEFT JOIN к серебру.
       Инкрементальная модель (append): при каждом запуске перегружаются последние 30 дней по order_created_at,
       дубли схлопывает ReplacingMergeTree(_loaded_at) + post_hook OPTIMIZE FINAL.
-      Источник для семантического слоя (Cube) и витрины gold__fct__sales_agg_daily.
+      Источник витрин ABC-XYZ и RFM и их помесячной истории.
 
     columns:
       # --- Ключи ---

@@ -16,12 +16,7 @@ models:
           - unique
 
       - name: order_id
-        description: Идентификатор заказа → cube__fct_orders.
-        data_tests:
-          - relationships:
-              arguments:
-                to: ref('cube__fct_orders')
-                field: order_id
+        description: Идентификатор заказа (INNER JOIN с silver-заказами — у позиции всегда есть заказ).
 
       - name: user_id
         description: Идентификатор пользователя → cube__dim_users.

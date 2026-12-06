@@ -18,9 +18,9 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | raw | ClickHouse MergeTree | данные как есть, append-only журнал версий |
 | bronze | dbt `materialized_view` | типы, технические колонки, версия строки `_version` |
 | silver | dbt MV → `ReplacingMergeTree(_version)` | очистка, обогащение словарями, последняя версия строки |
-| gold | dbt incremental / table | широкий факт продаж, дневная витрина, снимки ABC-XYZ (бренды) и RFM (покупатели) и их помесячная история |
-| cube | dbt table / view | звезда для семантического слоя: `fct_order_items`, `fct_orders`, `dim_users`, `dim_products` |
-| семантика | Cube | меры, связи, views `sales` / `orders_overview` / `cohorts` / `abc_xyz` / `rfm` / `abc_xyz_history` / `rfm_history`, rollup в Cube Store |
+| gold | dbt incremental / table | широкий факт продаж, снимки ABC-XYZ (бренды) и RFM (покупатели) и их помесячная история |
+| cube | dbt table / view | звезда для семантического слоя: `fct_order_items`, `dim_users`, `dim_products` |
+| семантика | Cube | меры, связи, views `sales` / `cohorts` / `abc_xyz` / `rfm` / `abc_xyz_history` / `rfm_history`, rollup в Cube Store |
 | BI | Superset | датасеты на views Cube через SQL API, дашборд `Sales report` |
 
 Дашборд, метрики и когорты описаны в [BI_README.md](BI_README.md).
@@ -46,8 +46,8 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | `scripts/fresh_data.py` | «живой» источник: первичная загрузка CSV, история и новые дни до вчера, CDC статусов |
 | `scripts/load_raw_from_csv.sql` | заливка CSV в raw: вручную или из `fresh_data.py --reset` (скрипт выполняет те же INSERT) |
 | `dbt/` | dbt-проект: модели bronze / silver / gold / cube, seeds, макросы бизнес-правил, тесты, Dockerfile |
-| `cube/model/cubes/` | кубы `order_items`, `orders`, `users`, `products`, `abc_xyz_brands`, `rfm_users`, `abc_xyz_brands_history`, `rfm_users_history`: меры, измерения, связи, rollup |
-| `cube/model/views/` | views `sales`, `orders_overview`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history` — то, что видит Superset |
+| `cube/model/cubes/` | кубы `order_items`, `users`, `products`, `abc_xyz_brands`, `rfm_users`, `abc_xyz_brands_history`, `rfm_users_history`: меры, измерения, связи, rollup |
+| `cube/model/views/` | views `sales`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history` — то, что видит Superset |
 | `cube/.env.example` | шаблон подключения Cube к ClickHouse |
 | `superset/Dockerfile` | официальный образ + драйверы, конфиг и логотип |
 | `superset/assets/vc-logo.svg` | логотип для темы Superset (вектор) |
@@ -270,7 +270,7 @@ python3 scripts/fresh_data.py --db raw_test --apply   # прогон на коп
 | Период | 2019-01-06 … 2026-12-05 |
 | Заказы / позиции / пользователи | 948 378 / 1 374 829 / 374 993 |
 | Revenue (gross) по годам | 2024: 21.6 млн · 2025: 24.9 млн · 2026: 25.8 млн |
-| `dbt build` | 21 модель, 119 тестов, 1 seed |
+| `dbt build` | 19 моделей, 110 тестов, 1 seed |
 
 ---
 
@@ -342,7 +342,7 @@ dictGetOrDefault('silver.ecommerce__dict_country_city', 'city', country, 'unknow
 ## Gold
 
 ```
-silver.* (FINAL) ──LEFT JOIN──▶ gold.fct__sales_detail (1 строка = 1 позиция) ──GROUP BY день──▶ gold.fct__sales_agg_daily
+silver.* (FINAL) ──LEFT JOIN──▶ gold.fct__sales_detail (1 строка = 1 позиция) ──▶ витрины ABC-XYZ и RFM
 ```
 
 ```sql
@@ -365,8 +365,6 @@ WHERE o.order_created_at >= (
 - `if(count() = 0, …)`: у пустой таблицы `max()` = 1970-01-01, и вычитание 30 дней переполнило бы `DateTime`.
 - Дата события, партиция и окно инкремента — `order_created_at`, а не `created_at` позиции: тот «плавает»
   от −4 до +96 ч вокруг заказа, и заказ расползался бы по двум дням.
-- Метрики витрины: `total_profit` = `sale_price − cost` (с учётом скидок); `avg_delivery_days` —
-  `avgIfOrNull(delivery_days, delivered_at IS NOT NULL)`, только по доставленным (`avgIf` на пустой выборке дал бы `NaN`).
 
 ### Снимки ABC-XYZ и RFM и их история
 
@@ -414,7 +412,6 @@ gold.fct__sales_detail (FINAL) ──▶ gold.mart__abc_xyz_brands_history (бр
 | Модель | Тип | Что это |
 |---|---|---|
 | `fct_order_items` | table | позиция заказа, дата события `order_created_at`, `margin = sale_price − cost`, `delivery_days = NULL` у недоставленных |
-| `fct_orders` | table | заказ |
 | `dim_users` | view поверх silver FINAL | пользователь, `age_group`, `first_order_at` / `last_order_at` для когорт |
 | `dim_products` | view поверх silver FINAL | товар, склад денормализован (звезда, не снежинка) |
 
@@ -435,7 +432,7 @@ gold.fct__sales_detail (FINAL) ──▶ gold.mart__abc_xyz_brands_history (бр
 
 # Тесты
 
-`dbt build`: 119 тестов. Один `WARN` — аномалия исходника `not_before` (см. выше), остальные `PASS`.
+`dbt build`: 110 тестов. Один `WARN` — аномалия исходника `not_before` (см. выше), остальные `PASS`.
 
 | Тест | Где | Замечание для ClickHouse |
 |---|---|---|
@@ -501,13 +498,12 @@ vars:
 ## Модель
 
 ```
-Cube cubes/:   order_items ──many_to_one──▶ orders ──many_to_one──▶ users
-                    ├──────many_to_one─────────────────────────────▶ users
-                    └──────many_to_one─────────────────────────────▶ products
+Cube cubes/:   order_items ──many_to_one──▶ users
+                    └──────many_to_one──▶ products
                users ──one_to_many──▶ order_items      (корень когорт)
                rfm_users, rfm_users_history ──many_to_one──▶ users   (атрибуты покупателя для фильтров)
                abc_xyz_brands, abc_xyz_brands_history               (без связей)
-Cube views/:   sales (корень order_items) · orders_overview (корень orders) · cohorts (корень users)
+Cube views/:   sales (корень order_items) · cohorts (корень users)
                abc_xyz · rfm · abc_xyz_history · rfm_history
 Superset:      датасеты только на views
 ```

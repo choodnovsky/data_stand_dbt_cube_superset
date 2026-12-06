@@ -6,7 +6,7 @@ cubes:
     description: >
       Измерение «Пользователь»: 1 строка = 1 пользователь.
       Источник — dbt-модель cube__dim_users (view поверх silver).
-      К нему джойнятся факты (order_items, orders) по many_to_one.
+      К нему джойнятся факты (order_items) по many_to_one.
       Обратная связь users → order_items нужна только для когортной view `cohorts`,
       где корень — пользователь (иначе неплатящие выпадут из когорты).
 

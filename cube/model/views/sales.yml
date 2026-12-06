@@ -38,14 +38,6 @@ views:
           - return_rate
           - avg_delivery_days
 
-      # --- Заказ (через позицию) ---
-      - join_path: order_items.orders
-        includes:
-          - name: status
-            alias: order_status
-          - name: num_of_item
-            alias: order_num_of_item
-
       # --- Пользователь (через позицию) ---
       - join_path: order_items.users
         includes:
