@@ -5,8 +5,11 @@
 	, materialized='materialized_view'
 	, engine='ReplacingMergeTree(_loaded_at)'
 	, order_by='id'
-	, partition_by='toYYYYMM(_loaded_at)'
+	, partition_by='toYYYYMM(created_at)'
 ) }}
+
+-- Партиция по created_at, как у заказов: дата регистрации не меняется, поэтому все версии одного id лежат
+-- в одной партиции и ReplacingMergeTree их схлопывает (между партициями версии не схлопываются).
 
 -- dictGet() ниже — строка, dbt не видит в ней зависимость; без подсказки MV строится раньше словаря
 -- depends_on: {{ ref('silver__ecommerce__dict_country_city') }}

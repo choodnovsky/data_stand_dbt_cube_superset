@@ -20,7 +20,9 @@ models:
         description: Название товара.
 
       - name: brand
-        description: Бренд товара.
+        description: Бренд товара; Unknown — бренд в каталоге не указан.
+        data_tests:
+          - not_default
 
       - name: retail_price
         description: Розничная цена товара (без скидок).

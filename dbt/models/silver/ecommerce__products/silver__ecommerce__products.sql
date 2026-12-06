@@ -5,8 +5,9 @@
 	, materialized='materialized_view'
 	, engine='ReplacingMergeTree(_loaded_at)'
 	, order_by='id'
-	, partition_by='toYYYYMM(_loaded_at)'
 ) }}
+
+-- Каталог небольшой — без партиций: все версии одного id в одной партиции, ReplacingMergeTree их схлопывает.
 
 -- dictGet() ниже — строка, dbt не видит в ней зависимость; без подсказки MV строится раньше словаря
 -- depends_on: {{ ref('silver__ecommerce__dict_distribution_centers') }}
@@ -19,7 +20,7 @@ SELECT
     , cost
     , category
     , name
-    , brand
+    , if(brand = '', 'Unknown', brand) AS brand   -- в каталоге 24 товара без бренда
     , retail_price
     , sku
     , (retail_price - cost) as profit

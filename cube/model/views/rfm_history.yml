@@ -1,0 +1,18 @@
+views:
+  - name: rfm_history
+    title: RFM History
+    description: >
+      Помесячная история RFM-сегментов для BI: доли сегментов во времени и матрица переходов
+      (prev_segment → segment). Временное измерение — snapshot_date. Атрибуты пользователя —
+      для фильтров дашборда (имена совпадают с sales, cohorts и rfm).
+
+    cubes:
+      - join_path: rfm_users_history
+        includes: "*"
+
+      - join_path: rfm_users_history.users
+        includes:
+          - gender
+          - age_group
+          - country
+          - traffic_source

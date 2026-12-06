@@ -14,8 +14,9 @@ clean-targets:
   - "target"
   - "dbt_packages"
 
-on-run-start:
-  - "{{ create_audit_log() }}"
+vars:
+  abc_xyz_window_months: 12   # окно ABC-XYZ: полных календарных месяцев перед месяцем снимка
+  history_months: 24          # глубина истории ABC-XYZ и RFM: помесячных снимков
 
 models:
   clickhouse_project:

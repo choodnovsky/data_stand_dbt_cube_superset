@@ -37,7 +37,7 @@ cubes:
         title: Item Status
 
       - name: is_returned
-        sql: "{CUBE}.is_returned = 1"
+        sql: "{CUBE}.status = 'Returned'"
         type: boolean
         title: Is Returned
 
@@ -81,6 +81,14 @@ cubes:
           Неаддитивна: покупатели за неделю ≠ сумма покупателей за дни (один человек
           мог купить в понедельник и в пятницу). Cube считает её заново на гранулярности
           запроса и не берёт из дневного rollup.
+
+      - name: net_orders_count
+        sql: order_id
+        type: count_distinct
+        filters:
+          - sql: "{CUBE}.status NOT IN ('Cancelled', 'Returned')"
+        title: Orders (net)
+        description: Заказы, в которых осталась хотя бы одна позиция (не все отменены / возвращены).
 
       # --- Деньги ---
       - name: revenue
@@ -169,15 +177,16 @@ cubes:
         description: Сколько оформленной выручки остаётся после отмен и возвратов.
 
       - name: avg_check
-        sql: "{revenue} / nullIf({orders_count}, 0)"
+        sql: "{net_revenue} / nullIf({net_orders_count}, 0)"
         type: number
         format: currency
         title: AOV
-        description: Выручка / количество заказов. Корректен на любой гранулярности.
+        description: Средний чек = net-выручка / заказы с выкупленными позициями. Корректен на любой гранулярности.
 
+      # средние — через суммы: avg Cube не досуммирует из дневного rollup в недели и месяцы
       - name: avg_sale_price
-        sql: sale_price
-        type: avg
+        sql: "{revenue} / nullIf({count}, 0)"
+        type: number
         format: currency
         title: Avg Item Price
 
@@ -185,14 +194,14 @@ cubes:
       - name: returned_count
         type: count
         filters:
-          - sql: "{CUBE}.is_returned = 1"
+          - sql: "{CUBE}.status = 'Returned'"
         title: Returned Items
 
       - name: returned_revenue
         sql: sale_price
         type: sum
         filters:
-          - sql: "{CUBE}.is_returned = 1"
+          - sql: "{CUBE}.status = 'Returned'"
         format: currency
         title: Returned Revenue
 
@@ -208,9 +217,20 @@ cubes:
       # rollup (brand, product) давало 400. Накопление — в Superset: Advanced analytics → Cumulative sum.
 
       # --- Доставка ---
-      - name: avg_delivery_days
+      - name: delivery_days_sum
         sql: delivery_days
-        type: avg
+        type: sum
+        title: Delivery Days (sum)
+
+      - name: delivered_count
+        type: count
+        title: Delivered Items
+        filters:
+          - sql: "{CUBE}.delivery_days IS NOT NULL"
+
+      - name: avg_delivery_days
+        sql: "1.0 * {delivery_days_sum} / nullIf({delivered_count}, 0)"
+        type: number
         title: Avg Delivery Days
         description: Только доставленные позиции (у недоставленных delivery_days = NULL).
 
@@ -318,8 +338,10 @@ cubes:
       - name: sales_daily
         type: rollup
         external: true                   # хранить в Cube Store; в самом ClickHouse rollup требует indexes
-        # только аддитивные меры: их можно досуммировать из дней в месяцы/годы.
-        # margin_pct и return_rate (type: number) считаются поверх них — тоже покрыты.
+        # только аддитивные меры: их можно досуммировать из дней в месяцы/годы. Меры type: number поверх них
+        # (margin_pct, net_margin_pct, net_revenue_share, return_rate, avg_sale_price, avg_delivery_days)
+        # тоже берутся из rollup. Не покрыты count_distinct (orders_count, net_orders_count, buyers, avg_check): уникальные
+        # Cube пересчитывает на гранулярности запроса по таблице.
         measures:
           - count
           - revenue
@@ -331,12 +353,17 @@ cubes:
           - returned_revenue
           - cancelled_revenue
           - net_cost
+          - delivery_days_sum
+          - delivered_count
+        # все разрезы native-фильтров дашборда: любой выбранный фильтр по-прежнему попадает в rollup
         dimensions:
           - status
           - products.department
           - products.category
+          - products.distribution_center_name
           - users.country
           - users.age_group
+          - users.gender
           - users.traffic_source
         time_dimension: order_created_at
         granularity: day
@@ -356,10 +383,11 @@ cubes:
               - products.department
               - users.country
         # Пересобирать, когда пришли новые данные, а не по таймеру:
-        # Cube каждые 10 мин выполняет этот SQL и сравнивает результат с прошлым.
-        # Изменился (dbt пересобрал факт) → перестраивает партиции rollup.
+        # Cube раз в минуту выполняет этот SQL (дешёвый: max и count по одной таблице) и сравнивает с прошлым.
+        # Изменился (dbt пересобрал факт) → перестраивает партиции rollup, через пару минут после dbt build
+        # дашборд видит свежие данные.
         # Таймер (every: 1 hour) обновлял не все партиции: после догрузки
         # старая партиция 2024 осталась с данными по 2024-01-21.
         refresh_key:
           sql: SELECT max(_loaded_at), count() FROM cube.fct_order_items
-          every: 10 minute
+          every: 1 minute

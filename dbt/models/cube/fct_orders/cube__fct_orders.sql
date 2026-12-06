@@ -27,7 +27,6 @@ SELECT
 
     -- Атрибуты
     , status
-    , is_returned
 
     -- Меры
     , num_of_item

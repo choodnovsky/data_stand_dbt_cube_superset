@@ -69,9 +69,6 @@ models:
               arguments:
                 min_value: 0
 
-      - name: is_returned
-        description: Признак возврата позиции (1 — возвращена, 0 — нет).
-
       - name: _version
         description: >
           Версия CDC (момент выгрузки строки в raw) — ключ версии ReplacingMergeTree:

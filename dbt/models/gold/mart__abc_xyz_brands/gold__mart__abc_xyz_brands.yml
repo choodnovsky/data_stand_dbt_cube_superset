@@ -12,7 +12,7 @@ models:
       - name: snapshot_date
         description: Дата снимка = день последнего заказа в данных.
         data_tests:
-          - not_null
+          - not_default
       - name: window_start
         description: Первый день окна (начало месяца, 12 месяцев назад от месяца снимка).
       - name: window_end
@@ -23,7 +23,7 @@ models:
         description: Бренд. Ключ витрины.
         data_tests:
           - unique
-          - not_null
+          - not_default
       - name: main_department
         description: Отдел (Men / Women), в котором у бренда больше всего net-выручки за окно.
         data_tests:

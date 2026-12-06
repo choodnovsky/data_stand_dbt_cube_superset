@@ -15,23 +15,19 @@ models:
       - name: id
         description: Идентификатор (повторяется в версиях CDC).
         data_tests:
-          - not_null
-
+          - not_default
       - name: order_id
         description: Идентификатор заказа, к которому относится элемент.
         data_tests:
-          - not_null
-
+          - not_default
       - name: user_id
         description: Идентификатор пользователя, сделавшего заказ.
         data_tests:
-          - not_null
-
+          - not_default
       - name: product_id
         description: Идентификатор купленного товара.
         data_tests:
-          - not_null
-
+          - not_default
       - name: status
         description: Текущий статус обработки элемента заказа.
         data_tests:

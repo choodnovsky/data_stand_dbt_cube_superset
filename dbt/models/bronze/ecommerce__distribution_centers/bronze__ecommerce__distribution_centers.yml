@@ -10,13 +10,12 @@ models:
       - name: id
         description: Уникальный идентификатор распределительного центра.
         data_tests:
-          - not_null
+          - not_default
           - unique
 
       - name: name
         description: Название распределительного центра (город и штат).
         data_tests:
-          - not_null
-
+          - not_default
       - name: _loaded_at
         description: Дата и время загрузки записи в бронзовый слой.

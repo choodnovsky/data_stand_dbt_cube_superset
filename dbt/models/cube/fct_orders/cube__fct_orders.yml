@@ -48,9 +48,6 @@ models:
       - name: status
         description: Статус заказа (Complete, Cancelled, Shipped, Processing, Returned).
 
-      - name: is_returned
-        description: Признак возврата заказа (1 — возвращён, 0 — нет).
-
       - name: num_of_item
         description: Количество товаров в заказе.
         data_tests:

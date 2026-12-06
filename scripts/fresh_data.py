@@ -42,8 +42,9 @@ import bisect
 import csv
 import datetime as dt
 import json
-import os
+import pathlib
 import random
+import re
 import subprocess
 import urllib.error
 import urllib.parse
@@ -61,8 +62,8 @@ ANCHOR_DAYS = 14            # уровень объёма = последние 1
 LIFECYCLE_DAYS = 16         # заказ финализируется <= 11 дней (возврат); окно CDC с запасом
 NEWCOMER_MAX_LAG = 30       # «новичок»: заказ в течение 30 дней после регистрации
 
-PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DATA = os.path.join(PROJECT_ROOT, "data")
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+DATA = ROOT / "data"
 UTC = dt.timezone.utc
 EVENTS = ("shipped_at", "delivered_at", "returned_at")
 
@@ -82,12 +83,11 @@ KEY = {"users": "id", "orders": "order_id", "order_items": "id"}
 # =============================================================================
 def read_env():
     env = {}
-    with open(os.path.join(PROJECT_ROOT, ".env")) as f:
-        for line in f:
-            line = line.strip()
-            if line and not line.startswith("#") and "=" in line:
-                k, v = line.split("=", 1)
-                env[k.strip()] = v.strip().strip('"').strip("'")
+    for line in (ROOT / ".env").read_text().splitlines():
+        line = line.strip()
+        if line and not line.startswith("#") and "=" in line:
+            k, v = line.split("=", 1)
+            env[k.strip()] = v.strip().strip("'\"")
     return env
 
 
@@ -161,7 +161,7 @@ def fmt(d):
 
 
 def read_csv(name):
-    with open(os.path.join(DATA, name), newline="") as f:
+    with open(DATA / name, newline="") as f:
         return list(csv.DictReader(f))
 
 
@@ -375,45 +375,22 @@ def cdc_updates(ch, src, snapshot):
 # =============================================================================
 # Сброс: raw из CSV, модели с нуля
 # =============================================================================
-LOAD_SOURCE_SQL = [
-    ("distribution_centers", """INSERT INTO __DB__.ecommerce__distribution_centers (id, name)
-        SELECT id, name FROM file('distribution_centers.csv', 'CSVWithNames', 'id UInt32, name String')"""),
-    ("products", """INSERT INTO __DB__.ecommerce__products
-            (id, cost, category, name, brand, retail_price, department, sku, distribution_center_id)
-        SELECT id, cost, category, name, brand, retail_price, department, sku, distribution_center_id
-        FROM file('products.csv', 'CSVWithNames', 'id UInt32, cost Float64, category String, name String,
-             brand String, retail_price Float64, department String, sku String, distribution_center_id UInt32')"""),
-    ("users", """INSERT INTO __DB__.ecommerce__users
-            (id, first_name, last_name, email, age, gender, state, street_address, postal_code, city, country,
-             traffic_source, created_at)
-        SELECT id, first_name, last_name, email, age, gender, state, street_address, postal_code, city, country,
-               traffic_source, parseDateTimeBestEffort(created_at, 'UTC')
-        FROM file('users.csv', 'CSVWithNames', 'id UInt32, first_name String, last_name String, email String,
-             age UInt8, gender String, state String, street_address String, postal_code String, city String,
-             country String, traffic_source String, created_at String')"""),
-    ("orders", """INSERT INTO __DB__.ecommerce__orders
-            (order_id, user_id, status, created_at, returned_at, shipped_at, delivered_at, num_of_item)
-        SELECT order_id, user_id, status, parseDateTimeBestEffort(created_at, 'UTC'),
-               parseDateTimeBestEffortOrNull(returned_at, 'UTC'), parseDateTimeBestEffortOrNull(shipped_at, 'UTC'),
-               parseDateTimeBestEffortOrNull(delivered_at, 'UTC'), num_of_item
-        FROM file('orders.csv', 'CSVWithNames', 'order_id UInt32, user_id UInt32, status String, created_at String,
-             returned_at Nullable(String), shipped_at Nullable(String), delivered_at Nullable(String), num_of_item UInt8')"""),
-    ("order_items", """INSERT INTO __DB__.ecommerce__order_items
-            (id, order_id, user_id, product_id, status, created_at, shipped_at, delivered_at, returned_at, sale_price)
-        SELECT id, order_id, user_id, product_id, status, parseDateTimeBestEffort(created_at, 'UTC'),
-               parseDateTimeBestEffortOrNull(shipped_at, 'UTC'), parseDateTimeBestEffortOrNull(delivered_at, 'UTC'),
-               parseDateTimeBestEffortOrNull(returned_at, 'UTC'), sale_price
-        FROM file('order_items.csv', 'CSVWithNames', 'id UInt64, order_id UInt64, user_id UInt64, product_id UInt64,
-             status String, created_at String, shipped_at Nullable(String), delivered_at Nullable(String),
-             returned_at Nullable(String), sale_price Float32')"""),
-]
+def load_source_sql():
+    """INSERT-ы заливки исходника из scripts/load_raw_from_csv.sql: один SQL и для ручной заливки, и для --reset."""
+    text = re.sub(r"--[^\n]*", "", (ROOT / "scripts" / "load_raw_from_csv.sql").read_text())
+    for stmt in text.split(";"):
+        m = re.match(r"\s*INSERT INTO raw\.ecommerce__(\w+)", stmt)
+        if m:
+            yield m.group(1), stmt.strip().replace("raw.", "__DB__.", 1)
+
+
 DICTIONARIES = ("silver.ecommerce__dict_distribution_centers", "silver.ecommerce__dict_country_city")
 
 
 def dbt(*args):
     cmd = ["docker", "compose", "run", "--rm", "dbt", *args]
     print(f"\n$ {' '.join(cmd)}", flush=True)
-    if subprocess.run(cmd, cwd=PROJECT_ROOT).returncode != 0:
+    if subprocess.run(cmd, cwd=ROOT).returncode != 0:
         raise SystemExit("dbt завершился с ошибкой — смотрите лог выше")
 
 
@@ -428,7 +405,7 @@ def reset(ch, run_dbt):
         # от таблицы зависит словарь silver.ecommerce__dict_country_city (HAVE_DEPENDENT_OBJECTS)
         dbt("build", "--full-refresh", "--exclude", "resource_type:seed")
     print("3. исходник из data/*.csv → raw (MV несут дальше в bronze/silver)")
-    for name, sql in LOAD_SOURCE_SQL:
+    for name, sql in load_source_sql():
         ch.execute(sql)
         if name == "distribution_centers" and ch.db == "raw":
             for d in DICTIONARIES:                    # lifetime=0: сами не перечитаются
@@ -481,6 +458,9 @@ def main():
 
     # 1. новые дни (последний сгенерированный — заново: анти-джойн докладывает недостающее)
     last = last_generated_day(ch, src)
+    if last and day_to < last:
+        # CDC считает статусы на день --to: заказы, созданные позже, получили бы версию «Processing»
+        raise SystemExit(f"--to {day_to} раньше уже сгенерированных данных (есть по {last}): статусы откатились бы")
     day_from = last or src.end_day + dt.timedelta(days=1)
     if day_from <= day_to:
         print(f"генерация {day_from} … {day_to} …", flush=True)

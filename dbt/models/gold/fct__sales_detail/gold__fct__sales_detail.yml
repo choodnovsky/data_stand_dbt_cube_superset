@@ -73,9 +73,6 @@ models:
               arguments:
                 min_value: 0
 
-      - name: is_returned
-        description: Признак возврата позиции (1 — возвращена, 0 — нет).
-
       # --- Заказ ---
       - name: order_status
         description: Статус заказа целиком.

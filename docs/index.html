@@ -9,7 +9,8 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"
+        integrity="sha384-Mx5lkUEQPM1pOJCwFtUICyX45KNojXbkWdYhkKUKsbv391mavbfoAmONbzkgYPzR" crossorigin="anonymous"></script>
 <script src="data.js"></script>
 <style>
 /* Фирменная тема — те же цвета, что в Superset (superset/superset_config.py) */
@@ -196,7 +197,7 @@ footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px
   <h4>Orders and logistics</h4>
   <table><tr><th>Metric</th><th>Formula</th></tr>
     <tr><td>Orders / Buyers</td><td>count distinct order_id / user_id</td></tr>
-    <tr><td>AOV</td><td>Revenue (gross) / Orders</td></tr>
+    <tr><td>AOV</td><td>Revenue (net) / orders with at least one kept item</td></tr>
     <tr><td>Return Rate</td><td>Returned items / all items</td></tr>
     <tr><td>Avg Delivery Days</td><td>avg days from shipped_at to delivered_at, delivered items only</td></tr></table>
   <h4>Cohorts (day 0 = first purchase)</h4>
@@ -243,6 +244,14 @@ const dec = (v, d = 2) => v == null ? '' : (+v).toLocaleString('en-US', {minimum
 const mon = s => new Date(s + '-01T00:00:00').toLocaleString('en-US', {month: 'short', year: '2-digit'});
 const uniq = a => [...new Set(a)];
 const sum = (a, f) => a.reduce((s, r) => s + (f(r) || 0), 0);
+const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+// длинные строки Cube → x × серии: xs по возрастанию, серии по убыванию итога, val(x, s) — значение ячейки
+function pivot(rows, x, s, v) {
+  const cell = {}, tot = {};
+  rows.forEach(r => { cell[r[x] + '|' + r[s]] = r[v]; tot[r[s]] = (tot[r[s]] || 0) + (r[v] || 0); });
+  return {xs: uniq(rows.map(r => r[x])).sort(), ss: Object.keys(tot).sort((a, b) => tot[b] - tot[a]),
+          val: (xv, sv) => cell[xv + '|' + sv]};
+}
 
 // --- общий вид ECharts ---
 const BASE = {
@@ -258,6 +267,18 @@ const axis = (extra = {}) => ({axisLine: {lineStyle: {color: GRIDC}}, axisLabel:
 // автоподбор (containLabel) меряет текст до загрузки веб-шрифта и обрезает длинные имена
 const HGRID = left => ({left, right: 56, top: 8, bottom: 24, containLabel: false});
 const charts = {};
+// горизонтальный бар с подписями значений; rows уже в порядке снизу вверх
+function hbar(id, rows, label, value, {left, fmt, axisFmt = fmt, color, name, scale = false} = {}) {
+  draw(id, {
+    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: fmt}, grid: HGRID(left),
+    xAxis: axis({type: 'value', scale, axisLabel: {color: MUTED, formatter: axisFmt}}),
+    yAxis: axis({type: 'category', data: rows.map(r => r[label]), splitLine: {show: false}}),
+    series: [{type: 'bar', name, colorBy: color ? 'series' : 'data',
+      data: rows.map(r => typeof color === 'function' ? {value: r[value], itemStyle: {color: color(r)}} : r[value]),
+      itemStyle: {borderRadius: [0, 3, 3, 0], ...(typeof color === 'string' ? {color} : {})},
+      label: {show: true, position: 'right', color: MUTED, formatter: p => fmt(p.value)}}],
+  });
+}
 function draw(id, opt) {
   const el = document.getElementById(id);
   const c = charts[id] || (charts[id] = echarts.init(el, null, {renderer: 'canvas'}));
@@ -270,7 +291,7 @@ function table(id, cols, rows) {
   const tr = rows.map(r => '<tr>' + cols.map(c => {
     const v = c.f ? c.f(r[c.k], r) : r[c.k];
     const bg = c.bg ? c.bg(r[c.k], r) : '';
-    return `<td class="${c.l ? 'l' : ''}" style="${bg}">${v ?? ''}</td>`;
+    return `<td class="${c.l ? 'l' : ''}" style="${bg}">${c.f ? v ?? '' : esc(v ?? '')}</td>`;
   }).join('') + '</tr>').join('');
   document.getElementById(id).innerHTML = `<table><thead><tr>${th}</tr></thead><tbody>${tr}</tbody></table>`;
 }
@@ -305,16 +326,13 @@ function overview() {
       <div class="cmp">prev 12m ${f(p)}<span class="delta ${good}">${d == null ? '' : (d >= 0 ? '+' : '') + (d * 100).toFixed(1) + '%'}</span></div></div>`;
   }).join('');
 
-  const months = uniq(D.traffic.map(r => r.order_created_at)).sort();
-  const src = uniq(D.traffic.map(r => r.traffic_source));
-  src.sort((a, b) => sum(D.traffic.filter(r => r.traffic_source === b), r => r.net_revenue)
-                   - sum(D.traffic.filter(r => r.traffic_source === a), r => r.net_revenue));
+  const tr = pivot(D.traffic, 'order_created_at', 'traffic_source', 'net_revenue');
   draw('c_traffic', {
     tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: smart},
-    xAxis: axis({type: 'category', boundaryGap: false, data: months.map(mon), splitLine: {show: false}}),
+    xAxis: axis({type: 'category', boundaryGap: false, data: tr.xs.map(mon), splitLine: {show: false}}),
     yAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}}),
-    series: src.map(s => ({name: s, type: 'line', stack: 't', areaStyle: {opacity: .7}, symbol: 'none', smooth: .2,
-      data: months.map(m => (D.traffic.find(r => r.order_created_at === m && r.traffic_source === s) || {}).net_revenue)})),
+    series: tr.ss.map(s => ({name: s, type: 'line', stack: 't', areaStyle: {opacity: .7}, symbol: 'none', smooth: .2,
+      data: tr.xs.map(m => tr.val(m, s))})),
   });
 
   const g = uniq(D.buyers.map(r => r.gender)).sort();
@@ -360,13 +378,7 @@ function sales() {
     ['count', 'returned_count', 'revenue', 'net_revenue', 'net_margin'].forEach(k => c[k] += r[k]); });
   const cats = Object.values(byCat);
   const top = [...cats].sort((a, b) => b.net_margin - a.net_margin).slice(0, 10).reverse();
-  draw('c_catmargin', {
-    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: smart}, grid: HGRID(190),
-    xAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}}),
-    yAxis: axis({type: 'category', data: top.map(r => r.category), splitLine: {show: false}}),
-    series: [{type: 'bar', name: 'Margin (net)', data: top.map(r => r.net_margin), colorBy: 'data',
-      itemStyle: {borderRadius: [0, 3, 3, 0]}, label: {show: true, position: 'right', color: MUTED, formatter: p => smart(p.value)}}],
-  });
+  hbar('c_catmargin', top, 'category', 'net_margin', {left: 190, fmt: smart, name: 'Margin (net)'});
 
   table('t_brands', [
     {t: 'Brand', k: 'brand', l: 1}, {t: 'Orders', k: 'orders_count', f: int}, {t: 'Gross', k: 'revenue', f: int},
@@ -374,14 +386,7 @@ function sales() {
     {t: 'Net', k: 'net_revenue', f: int}, {t: 'Cost (net)', k: 'net_cost', f: int},
     {t: 'Margin (net)', k: 'net_margin', f: int}, {t: 'Margin %', k: 'net_margin_pct', f: v => pct(v)}], D.brands);
 
-  const ct = [...D.countries].reverse();
-  draw('c_country', {
-    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: smart}, grid: HGRID(110),
-    xAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}}),
-    yAxis: axis({type: 'category', data: ct.map(r => r.country), splitLine: {show: false}}),
-    series: [{type: 'bar', data: ct.map(r => r.net_revenue), colorBy: 'data', itemStyle: {borderRadius: [0, 3, 3, 0]},
-      label: {show: true, position: 'right', color: MUTED, formatter: p => smart(p.value)}}],
-  });
+  hbar('c_country', [...D.countries].reverse(), 'country', 'net_revenue', {left: 110, fmt: smart});
 
   const st = [...D.status].sort((a, b) => b.count - a.count), stTotal = sum(st, r => r.count);
   draw('c_status', {
@@ -456,23 +461,16 @@ function logistics() {
   D.categories.forEach(r => { const c = byCat[r.category] ||= {category: r.category, count: 0, ret: 0};
     c.count += r.count; c.ret += r.returned_count; });
   const rc = Object.values(byCat).map(r => ({...r, rate: r.ret / r.count})).sort((a, b) => b.rate - a.rate).slice(0, 15).reverse();
-  draw('c_retcat', {
-    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: v => pct(v, 2)}, grid: HGRID(190),
-    xAxis: axis({type: 'value', scale: true, axisLabel: {color: MUTED, formatter: v => pct(v, 1)}}),
-    yAxis: axis({type: 'category', data: rc.map(r => r.category), splitLine: {show: false}}),
-    series: [{type: 'bar', data: rc.map(r => r.rate), itemStyle: {color: '#E04355', borderRadius: [0, 3, 3, 0]},
-      label: {show: true, position: 'right', color: MUTED, formatter: p => pct(p.value)}}],
-  });
+  hbar('c_retcat', rc, 'category', 'rate', {left: 190, fmt: v => pct(v), axisFmt: v => pct(v, 1), color: '#E04355', scale: true});
 
-  const months = uniq(D.status_month.map(r => r.order_created_at)).sort();
-  const sts = uniq(D.status_month.map(r => r.item_status)).sort();
-  const tot = Object.fromEntries(months.map(mm => [mm, sum(D.status_month.filter(r => r.order_created_at === mm), r => r.count)]));
+  const sm = pivot(D.status_month, 'order_created_at', 'item_status', 'count');
+  const tot = Object.fromEntries(sm.xs.map(mm => [mm, sum(sm.ss, s => sm.val(mm, s))]));
   draw('c_statusmonth', {
     tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: v => pct(v)},
-    xAxis: axis({type: 'category', boundaryGap: false, data: months.map(mon), splitLine: {show: false}}),
+    xAxis: axis({type: 'category', boundaryGap: false, data: sm.xs.map(mon), splitLine: {show: false}}),
     yAxis: axis({type: 'value', max: 1, axisLabel: {color: MUTED, formatter: v => pct(v, 0)}}),
-    series: sts.map(s => ({name: s, type: 'line', stack: 's', areaStyle: {opacity: .75}, symbol: 'none',
-      data: months.map(mm => ((D.status_month.find(r => r.order_created_at === mm && r.item_status === s) || {}).count || 0) / tot[mm])})),
+    series: [...sm.ss].sort().map(s => ({name: s, type: 'line', stack: 's', areaStyle: {opacity: .75}, symbol: 'none',
+      data: sm.xs.map(mm => (sm.val(mm, s) || 0) / tot[mm])})),
   });
 }
 
@@ -492,14 +490,12 @@ function cohorts() {
     yAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: v => pct(v, 0)}}),
     series: [{name: 'Churn rate', type: 'bar', data: c.map(r => r.churn_rate), itemStyle: {color: '#A868B7', borderRadius: [3, 3, 0, 0]}}],
   });
-  const nb = D.new_buyers, months = uniq(nb.map(r => r.cohort_date)).sort(), src = uniq(nb.map(r => r.traffic_source));
-  src.sort((a, b) => sum(nb.filter(r => r.traffic_source === b), r => r.cohort_size) - sum(nb.filter(r => r.traffic_source === a), r => r.cohort_size));
+  const nb = pivot(D.new_buyers, 'cohort_date', 'traffic_source', 'cohort_size');
   draw('c_newbuyers', {
     tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: int},
-    xAxis: axis({type: 'category', data: months.map(mon), splitLine: {show: false}}),
+    xAxis: axis({type: 'category', data: nb.xs.map(mon), splitLine: {show: false}}),
     yAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}}),
-    series: src.map(s => ({name: s, type: 'bar', stack: 'n',
-      data: months.map(m => (nb.find(r => r.cohort_date === m && r.traffic_source === s) || {}).cohort_size)})),
+    series: nb.ss.map(s => ({name: s, type: 'bar', stack: 'n', data: nb.xs.map(m => nb.val(m, s))})),
   });
   const rmax = Math.max(...c.map(r => r['retention_window_d' + hz[hz.length - 1]] || 0));
   const amax = Math.max(...c.map(r => r['arpu_d' + hz[hz.length - 1]] || 0));
@@ -560,14 +556,8 @@ function rfm() {
       label: {color: '#fff', fontSize: 12, formatter: p => `${p.name}\n${smart(p.value)}`},
       data: s.map(r => ({name: r.segment, value: r.buyers, itemStyle: {color: col[r.segment]}}))}],
   });
-  const sh = [...s].sort((a, b) => a.revenue_share - b.revenue_share);
-  draw('c_rfm_share', {
-    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: v => pct(v)}, grid: HGRID(130),
-    xAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: v => pct(v, 0)}}),
-    yAxis: axis({type: 'category', data: sh.map(r => r.segment), splitLine: {show: false}}),
-    series: [{type: 'bar', data: sh.map(r => ({value: r.revenue_share, itemStyle: {color: col[r.segment]}})),
-      itemStyle: {borderRadius: [0, 3, 3, 0]}, label: {show: true, position: 'right', color: MUTED, formatter: p => pct(p.value)}}],
-  });
+  hbar('c_rfm_share', [...s].sort((a, b) => a.revenue_share - b.revenue_share), 'segment', 'revenue_share',
+       {left: 130, fmt: v => pct(v), axisFmt: v => pct(v, 0), color: r => col[r.segment]});
   const ax = ['1', '2', '3', '4', '5'];
   const g = m => D.rfm_grid.map(r => [r.f_score - 1, r.r_score - 1, r[m]]);
   heat('c_rfm_n', ax, ax, g('buyers'), smart, {xname: 'F score', yname: 'R score', bottom: 20});

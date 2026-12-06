@@ -8,7 +8,7 @@ models:
       - name: id
         description: Уникальный идентификатор распределительного центра.
         data_tests:
-          - not_null
+          - not_default
           - unique
       - name: name
         description: Название распределительного центра.
@@ -20,7 +20,7 @@ models:
       - name: country
         description: Название страны (ключ словаря — должен быть уникален, иначе дубли молча схлопнутся).
         data_tests:
-          - not_null
+          - not_default
           - unique
       - name: city
         description: Название города.

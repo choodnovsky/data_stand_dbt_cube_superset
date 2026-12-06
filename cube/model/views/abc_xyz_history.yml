@@ -1,0 +1,10 @@
+views:
+  - name: abc_xyz_history
+    title: ABC-XYZ History
+    description: >
+      Помесячная история ABC-XYZ брендов для BI: тренды классов и матрица переходов
+      (prev_abc_xyz_class → abc_xyz_class). Временное измерение — snapshot_date.
+
+    cubes:
+      - join_path: abc_xyz_brands_history
+        includes: "*"

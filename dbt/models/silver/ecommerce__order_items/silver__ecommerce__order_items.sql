@@ -24,7 +24,6 @@ SELECT
     , returned_at
     , sale_price
     , ifNull(dateDiff('day', shipped_at, delivered_at), 0) AS delivery_days
-    , if(returned_at is null, 0, 1) AS is_returned
     {# Технические столбцы #}
     , _version
     , load_dttm AS _loaded_at

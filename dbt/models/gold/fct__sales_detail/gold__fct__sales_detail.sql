@@ -26,7 +26,6 @@ order_items AS (
         , returned_at AS order_item_returned_at
         , sale_price
         , delivery_days
-        , is_returned
     FROM {{ ref('silver__ecommerce__order_items') }} FINAL   -- последняя версия строки
 )
 ,
@@ -83,7 +82,6 @@ SELECT
     , oi.order_item_returned_at  AS order_item_returned_at
     , oi.sale_price              AS sale_price
     , oi.delivery_days           AS delivery_days
-    , oi.is_returned             AS is_returned
     , o.order_status             AS order_status
     , o.order_created_at         AS order_created_at
     , o.order_shipped_at         AS order_shipped_at

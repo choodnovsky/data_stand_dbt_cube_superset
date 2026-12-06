@@ -72,9 +72,6 @@ models:
       - name: status
         description: Статус позиции (Complete, Cancelled, Shipped, Processing, Returned).
 
-      - name: is_returned
-        description: Признак возврата (1 — возвращена, 0 — нет).
-
       # --- Меры ---
       - name: sale_price
         description: Фактическая цена продажи с учётом скидок. Основа меры revenue.

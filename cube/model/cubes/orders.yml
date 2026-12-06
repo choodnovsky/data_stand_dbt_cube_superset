@@ -29,7 +29,7 @@ cubes:
         title: Order Status
 
       - name: is_returned
-        sql: "{CUBE}.is_returned = 1"
+        sql: "{CUBE}.status = 'Returned'"
         type: boolean
         title: Is Returned
 
@@ -72,7 +72,7 @@ cubes:
       - name: returned_count
         type: count
         filters:
-          - sql: "{CUBE}.is_returned = 1"
+          - sql: "{CUBE}.status = 'Returned'"
         title: Returned Orders
 
       - name: avg_delivery_days

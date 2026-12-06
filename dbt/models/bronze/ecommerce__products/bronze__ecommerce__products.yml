@@ -9,7 +9,7 @@ models:
       - name: id
         description: Уникальный идентификатор товара.
         data_tests:
-          - not_null
+          - not_default
           - unique
 
       - name: cost
@@ -40,7 +40,6 @@ models:
       - name: distribution_center_id
         description: Идентификатор распределительного центра, с которого отгружается товар.
         data_tests:
-          - not_null
-
+          - not_default
       - name: _loaded_at
         description: Дата и время загрузки записи в бронзовый слой.

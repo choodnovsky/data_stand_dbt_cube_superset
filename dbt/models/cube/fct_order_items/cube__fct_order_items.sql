@@ -29,7 +29,6 @@ SELECT
 
     -- Атрибуты позиции
     , oi.status                 AS status
-    , oi.is_returned            AS is_returned
 
     -- Меры
     , oi.sale_price             AS sale_price

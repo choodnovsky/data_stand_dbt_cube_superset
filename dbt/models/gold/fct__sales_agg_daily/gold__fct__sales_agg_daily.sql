@@ -21,12 +21,14 @@ WITH sales_detail AS (
         , sale_price - cost AS margin                 -- фактическая маржа (со скидками), не каталожная profit
         , delivery_days
         , order_item_delivered_at
-        , is_returned
+        , order_item_status
     FROM {{ ref('gold__fct__sales_detail') }}
     {% if is_incremental() %}
-    WHERE order_created_at >= (
-        -- пустая таблица: max() = 1970-01-01, минус 30 дней переполняет DateTime (→ 2106) и не берёт ничего
-        SELECT if(count() = 0, toDateTime(0, 'UTC'), max(last_order_created_at) - INTERVAL 30 DAY)
+    -- граница окна — начало суток: день агрегируется только целиком, иначе неполная строка граничного дня
+    -- (с более свежим _loaded_at) вытеснила бы полную при слиянии ReplacingMergeTree.
+    -- Пустая таблица: max() = 1970-01-01, минус 30 дней ушло бы в переполнение — берём всё.
+    WHERE toDate(order_created_at) >= (
+        SELECT if(count() = 0, toDate(0), toDate(max(last_order_created_at)) - 30)
         FROM {{ this }}
     )
     {% endif %}
@@ -46,8 +48,8 @@ SELECT
     , avg(margin) AS avg_profit
     -- только доставленные; OrNull: день без доставок → NULL (avgIf дал бы NaN, а NaN «заражает» любые агрегаты)
     , avgIfOrNull(delivery_days, order_item_delivered_at IS NOT NULL) AS avg_delivery_days
-    , countIf(is_returned = 1) AS returned_items_count
-    , sumIf(sale_price, is_returned = 1) AS returned_revenue
+    , countIf(order_item_status = 'Returned') AS returned_items_count
+    , sumIf(sale_price, order_item_status = 'Returned') AS returned_revenue
     {# Технические столбцы #}
     , max(order_created_at) AS last_order_created_at
     , now() AS _loaded_at

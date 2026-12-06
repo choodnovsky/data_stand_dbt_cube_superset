@@ -1,3 +1,5 @@
+# Порты публикуются только на 127.0.0.1: стенд локальный, сервисы (Cube в dev mode — с Playground
+# и редактором схемы) не должны быть видны из сети.
 services:
   clickhouse:
     image: clickhouse/clickhouse-server:24.8
@@ -7,8 +9,8 @@ services:
       CLICKHOUSE_DB: dwh
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: 1
     ports:
-      - "${CH_HTTP_PORT:-8123}:8123"
-      - "${CH_NATIVE_PORT:-9000}:9000"
+      - "127.0.0.1:${CH_HTTP_PORT:-8123}:8123"
+      - "127.0.0.1:${CH_NATIVE_PORT:-9000}:9000"
     volumes:
       - ch_data:/var/lib/clickhouse
       # файлы из ./data доступны в SQL через file('имя.csv', ...)
@@ -21,6 +23,7 @@ services:
       test: ["CMD-SHELL", "clickhouse-client -u $$CLICKHOUSE_USER --password $$CLICKHOUSE_PASSWORD -q 'SELECT 1'"]
       interval: 5s
       retries: 20
+    restart: unless-stopped
 
   # запускается по требованию: docker compose run --rm dbt <команда>, например dbt debug
   dbt:
@@ -40,8 +43,8 @@ services:
   cube:
     image: cubejs/cube:v1.5.0
     ports:
-      - "4000:4000"    # Playground + REST/GraphQL API
-      - "15432:15432"  # SQL API (протокол Postgres)
+      - "127.0.0.1:4000:4000"    # Playground + REST/GraphQL API
+      - "127.0.0.1:15432:15432"  # SQL API (протокол Postgres)
     volumes:
       - ./cube:/cube/conf
     environment:
@@ -55,18 +58,29 @@ services:
     depends_on:
       clickhouse:
         condition: service_healthy
+    # в образе нет curl — проверка через node: /readyz отвечает 200, когда Cube готов принимать запросы
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://localhost:4000/readyz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      retries: 30
+    restart: unless-stopped
 
   superset:
     build: ./superset
     ports:
-      - "8088:8088"
+      - "127.0.0.1:8088:8088"
     environment:
       SUPERSET_SECRET_KEY: ${SUPERSET_SECRET_KEY}
     volumes:
       - superset_home:/app/superset_home
     depends_on:
-      clickhouse:
+      cube:                       # Superset читает данные через SQL API Cube
         condition: service_healthy
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:8088/health"]
+      interval: 10s
+      retries: 30
+    restart: unless-stopped
 
 volumes:
   ch_data:

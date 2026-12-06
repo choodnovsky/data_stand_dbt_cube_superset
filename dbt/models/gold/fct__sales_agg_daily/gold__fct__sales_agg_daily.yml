@@ -52,7 +52,7 @@ models:
         description: Количество возвращённых позиций среди заказов, оформленных за день.
 
       - name: returned_revenue
-        description: Выручка по возвращённым позициям (сумма sale_price при is_returned = 1).
+        description: Выручка по возвращённым позициям (сумма sale_price позиций в статусе Returned).
 
       # --- Технические ---
       - name: last_order_created_at

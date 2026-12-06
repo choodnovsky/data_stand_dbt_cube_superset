@@ -1,0 +1,108 @@
+cubes:
+  - name: abc_xyz_brands_history
+    sql_table: gold.mart__abc_xyz_brands_history
+    public: false             # строительный блок; наружу смотрит view abc_xyz_history
+    title: ABC-XYZ History
+    description: >
+      История ABC-XYZ брендов: 1 строка = бренд × помесячный снимок (24 снимка, на первое число месяца).
+      Источник — dbt-модель gold__mart__abc_xyz_brands_history. Классы и переходы считает dbt.
+      Меры долей аддитивны внутри снимка, поэтому запрос всегда группируется по snapshot_date
+      или фильтруется на один снимок.
+
+    dimensions:
+      # составной ключ: бренд встречается в каждом снимке
+      - name: id
+        sql: "concat({CUBE}.snapshot_date, '|', {CUBE}.brand)"
+        type: string
+        primary_key: true
+
+      - name: snapshot_date
+        sql: snapshot_date
+        type: time
+        title: Snapshot Date
+        description: Дата снимка — первое число месяца; окно — 12 месяцев до неё.
+
+      # дата снимка строкой (YYYY-MM-DD) — для фильтра-селекта Snapshot: значение time-измерения
+      # Superset передаёт как ISO-timestamp, а колонка в ClickHouse — Date
+      - name: snapshot
+        sql: "toString({CUBE}.snapshot_date)"
+        type: string
+        title: Snapshot
+
+      - name: brand
+        sql: brand
+        type: string
+        title: Brand
+
+      # имена как у sales: native filters Department / Category действуют и здесь
+      - name: department
+        sql: main_department
+        type: string
+        title: Department
+
+      - name: category
+        sql: main_category
+        type: string
+        title: Category
+
+      - name: abc_class
+        sql: abc_class
+        type: string
+        title: ABC
+
+      - name: xyz_class
+        sql: xyz_class
+        type: string
+        title: XYZ
+
+      - name: abc_xyz_class
+        sql: abc_xyz_class
+        type: string
+        title: ABC-XYZ
+
+      - name: prev_abc_class
+        sql: prev_abc_class
+        type: string
+        title: ABC (prev month)
+        description: ABC-класс месяцем раньше; New — бренда в прошлом снимке не было.
+
+      - name: prev_abc_xyz_class
+        sql: prev_abc_xyz_class
+        type: string
+        title: ABC-XYZ (prev month)
+        description: ABC-XYZ класс месяцем раньше; New — бренда в прошлом снимке не было.
+
+      - name: class_changed
+        sql: class_changed
+        type: boolean
+        title: Class Changed
+
+    measures:
+      - name: brands
+        type: count
+        title: Brands
+
+      - name: changed_brands
+        type: count
+        filters:
+          - sql: "{CUBE}.class_changed = 1"
+        title: Brands Changed Class
+        description: Бренды, у которых ABC-XYZ класс отличается от прошлого снимка (включая новые).
+
+      - name: net_revenue
+        sql: net_revenue
+        type: sum
+        format: currency
+        title: Revenue (net, 12m)
+
+      - name: revenue_share
+        sql: revenue_share
+        type: sum
+        format: percent
+        title: Revenue Share
+        description: Доля в net-выручке всех брендов снимка; суммируется только внутри одного снимка.
+
+      - name: demand_cv
+        sql: demand_cv
+        type: avg
+        title: Demand CV

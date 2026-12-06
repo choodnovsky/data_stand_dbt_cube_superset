@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # создаёт .env из .env.example, заполняя пустые секреты случайными значениями
 set -euo pipefail
+cd "$(dirname "$0")"     # .env и .env.example лежат рядом со скриптом, откуда бы его ни запустили
 [ -f .env ] && { echo ".env уже существует — не перезаписываю"; exit 1; }
 
 gen() { openssl rand -hex 24; }

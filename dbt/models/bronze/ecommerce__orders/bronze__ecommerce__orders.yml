@@ -14,13 +14,11 @@ models:
       - name: order_id
         description: Идентификатор (повторяется в версиях CDC).
         data_tests:
-          - not_null
-
+          - not_default
       - name: user_id
         description: Идентификатор пользователя.
         data_tests:
-          - not_null
-
+          - not_default
       - name: status
         description: Текущий статус заказа.
         data_tests:
@@ -30,7 +28,7 @@ models:
 
       - name: created_at
         data_tests:
-          - not_null
+          - not_default
         description: Дата и время оформления заказа.
 
       - name: returned_at

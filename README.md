@@ -18,9 +18,9 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | raw | ClickHouse MergeTree | данные как есть, append-only журнал версий |
 | bronze | dbt `materialized_view` | типы, технические колонки, версия строки `_version` |
 | silver | dbt MV → `ReplacingMergeTree(_version)` | очистка, обогащение словарями, последняя версия строки |
-| gold | dbt incremental / table | широкий факт продаж, дневная витрина, снимки ABC-XYZ (бренды) и RFM (покупатели) |
+| gold | dbt incremental / table | широкий факт продаж, дневная витрина, снимки ABC-XYZ (бренды) и RFM (покупатели) и их помесячная история |
 | cube | dbt table / view | звезда для семантического слоя: `fct_order_items`, `fct_orders`, `dim_users`, `dim_products` |
-| семантика | Cube | меры, связи, views `sales` / `orders_overview` / `cohorts` / `abc_xyz` / `rfm`, rollup в Cube Store |
+| семантика | Cube | меры, связи, views `sales` / `orders_overview` / `cohorts` / `abc_xyz` / `rfm` / `abc_xyz_history` / `rfm_history`, rollup в Cube Store |
 | BI | Superset | датасеты на views Cube через SQL API, дашборд `Sales report` |
 
 Дашборд, метрики и когорты описаны в [BI_README.md](BI_README.md).
@@ -41,12 +41,13 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 |---|---|
 | `docker-compose.yaml` | сервисы ClickHouse, dbt (по требованию), Cube, Superset |
 | `.env.example`, `gen_env.sh` | шаблон секретов и генератор `.env` со случайными паролями |
+| `refresh.sh` | ежедневное обновление: новые дни и CDC в raw, затем `dbt build` |
 | `scripts/create_raw.sql` | DDL сырого слоя `raw` |
 | `scripts/fresh_data.py` | «живой» источник: первичная загрузка CSV, история и новые дни до вчера, CDC статусов, `dbt build` |
-| `scripts/load_raw_from_csv.sql` | ручная заливка CSV в raw (то же, что делает `fresh_data.py --reset`) |
-| `dbt/` | dbt-проект: модели bronze / silver / gold / cube, seeds, макросы, тесты, Dockerfile |
-| `cube/model/cubes/` | кубы `order_items`, `orders`, `users`, `products`, `abc_xyz_brands`, `rfm_users`: меры, измерения, связи, rollup |
-| `cube/model/views/` | views `sales`, `orders_overview`, `cohorts`, `abc_xyz`, `rfm` — то, что видит Superset |
+| `scripts/load_raw_from_csv.sql` | заливка CSV в raw: вручную или из `fresh_data.py --reset` (скрипт выполняет те же INSERT) |
+| `dbt/` | dbt-проект: модели bronze / silver / gold / cube, seeds, макросы бизнес-правил, тесты, Dockerfile |
+| `cube/model/cubes/` | кубы `order_items`, `orders`, `users`, `products`, `abc_xyz_brands`, `rfm_users`, `abc_xyz_brands_history`, `rfm_users_history`: меры, измерения, связи, rollup |
+| `cube/model/views/` | views `sales`, `orders_overview`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history` — то, что видит Superset |
 | `cube/.env.example` | шаблон подключения Cube к ClickHouse |
 | `superset/Dockerfile` | официальный образ + драйверы, конфиг и логотип |
 | `superset/assets/vc-logo.svg` | логотип для темы Superset (вектор) |
@@ -101,8 +102,13 @@ python3 scripts/fresh_data.py --reset --apply
 `dbt build`. Дальше раз в день:
 
 ```bash
-python3 scripts/fresh_data.py --apply
+./refresh.sh
 ```
+
+Скрипт выполняет две команды по очереди: `fresh_data.py --apply --no-dbt` дописывает в raw новые дни и смену
+статусов (bronze и silver обновляются MV в момент вставки), затем `docker compose run --rm dbt build` пересобирает
+gold и cube и прогоняет тесты. Cube замечает новые данные сам (`refresh_key` раз в минуту) и пересобирает rollup;
+в Superset после этого — ⋯ → Refresh dashboard.
 
 ### 4. Cube
 
@@ -141,8 +147,10 @@ Comparison (KPI на дашборде), и фирменная тема «VC Anal
 docker compose exec superset superset db upgrade
 ```
 
+Администратор — из `SUPERSET_ADMIN_USER` / `SUPERSET_ADMIN_PASSWORD` в `.env`:
+
 ```bash
-docker compose exec superset superset fab create-admin
+set -a && . ./.env && set +a && docker compose exec superset superset fab create-admin --username "$SUPERSET_ADMIN_USER" --password "$SUPERSET_ADMIN_PASSWORD" --firstname Admin --lastname User --email admin@localhost
 ```
 
 ```bash
@@ -151,7 +159,8 @@ docker compose exec superset superset init
 
 Подключение (Settings → Database Connections → PostgreSQL):
 `postgresql://<CUBE_SQL_USER>:<CUBE_SQL_PASSWORD>@cube:15432/cube`.
-Хост `cube` — имя сервиса в docker-сети. Датасеты: `public.sales`, `public.cohorts`; метрики — `MEASURE(<мера>)`,
+Хост `cube` — имя сервиса в docker-сети. Датасеты: `public.sales`, `public.cohorts`, `public.abc_xyz`, `public.rfm`, `public.abc_xyz_history`,
+`public.rfm_history`; метрики — `MEASURE(<мера>)`,
 состав и подписи приводятся к Cube синхронизацией (см. «Superset ↔ Cube»).
 
 Сам дашборд хранится в метабазе Superset (volume `superset_home`) и в репозиторий пока не выгружен:
@@ -160,7 +169,7 @@ docker compose exec superset superset init
 ### 6. Статическое демо (GitHub Pages)
 
 Superset — серверное приложение, на GitHub Pages его не поднять. Поэтому в репозитории лежит статический снимок
-дашборда: те же семь вкладок, те же меры Cube, но данные зафиксированы на дату выгрузки, а фильтров нет.
+дашборда: те же вкладки, кроме History, те же меры Cube, но данные зафиксированы на дату выгрузки, а фильтров нет.
 Демо: <https://choodnovsky.github.io/data_stand_dbt_cube_superset/>.
 
 ```bash
@@ -169,10 +178,10 @@ python3 scripts/build_demo.py
 
 | Шаг | Что происходит |
 |---|---|
-| окно | берётся из витрины ABC-XYZ: 12 полных месяцев до месяца последнего заказа; KPI сравниваются с теми же месяцами годом раньше, когорты — за 24 месяца |
+| окно | берётся из витрины ABC-XYZ: 12 полных месяцев до месяца последнего заказа; KPI сравниваются с 12 месяцами перед окном, когорты — за 24 месяца |
 | данные | запросы к Cube REST API (`/cubejs-api/v1/load`, JWT из `CUBE_API_SECRET`) к тем же views, что у Superset: `sales`, `cohorts`, `abc_xyz`, `rfm` |
 | `docs/data.js` | результат одним объектом `window.DEMO` (~220 КБ); 2,6 тыс. брендов ABC-XYZ — колонками, а не объектами, чтобы файл был компактным |
-| `docs/index.html` | страница без сборки: ECharts из CDN, тема и шрифт как в Superset; вкладка рисуется при первом открытии, адрес вкладки — в `#hash` (`…/#rfm`) |
+| `docs/index.html` | страница без сборки: ECharts из CDN с проверкой целостности (SRI), тема и шрифт как в Superset; вкладка рисуется при первом открытии, адрес вкладки — в `#hash` (`…/#rfm`) |
 | `docs/.nojekyll` | GitHub Pages отдаёт файлы как есть, без обработки Jekyll |
 
 Доли и средние, которые в Superset считает Cube на лету (маржа по категориям, доля возвратов), в демо
@@ -180,6 +189,8 @@ python3 scripts/build_demo.py
 
 Публикация: Settings → Pages → Build and deployment → Source: *Deploy from a branch*, ветка `master`,
 папка `/docs`. После обновления данных достаточно перезапустить скрипт и закоммитить `docs/data.js`.
+Скрипт запускается через пару минут после `./refresh.sh`, когда Cube пересоберёт rollup: демо читает те же views,
+что и Superset, и до пересборки получило бы вчерашние цифры.
 Локальный просмотр: `python3 -m http.server 8765 --directory docs`.
 
 ---
@@ -191,14 +202,14 @@ python3 scripts/build_demo.py
 
 ```bash
 python3 scripts/fresh_data.py                  # dry-run: что будет сделано
-python3 scripts/fresh_data.py --apply          # новые дни до вчера + CDC статусов + dbt build
+python3 scripts/fresh_data.py --apply          # новые дни до вчера + CDC статусов + dbt build (./refresh.sh)
 python3 scripts/fresh_data.py --reset --apply  # первичная загрузка: raw из data/*.csv + история до вчера + dbt
 python3 scripts/fresh_data.py --db raw_test --apply --no-dbt   # прогон на копии raw, без dbt
 ```
 
 | Режим | Шаги |
 |---|---|
-| `--reset --apply` | `TRUNCATE` raw → `dbt build --full-refresh --exclude resource_type:seed` (пустые модели) → CSV → raw через `file()` (сначала `distribution_centers` + `SYSTEM RELOAD DICTIONARY`) → история до вчера → `dbt build` |
+| `--reset --apply` | `TRUNCATE` raw → `dbt build --full-refresh --exclude resource_type:seed` (пустые модели) → CSV → raw теми же INSERT, что в `scripts/load_raw_from_csv.sql` (сначала `distribution_centers` + `SYSTEM RELOAD DICTIONARY`) → история до вчера → `dbt build` |
 | `--apply` | дни после последнего сгенерированного до вчера → новые версии заказов со сменившимся статусом → `dbt build`. Пропущенные дни догоняются сами |
 
 Порядок первичной загрузки: сначала пустые модели, потом заливка. MV в ClickHouse срабатывают на `INSERT`,
@@ -247,14 +258,14 @@ python3 scripts/fresh_data.py --db raw_test --apply --no-dbt   # прогон н
 **Границы:** даты не позже вчера; CDC смотрит заказы за 16 дней (возврат наступает не позже ~11 дней);
 исходные заказы из CSV не меняются.
 
-## Объём данных (срез 2026-12-02)
+## Объём данных (срез 2026-12-05)
 
 | | |
 |---|---|
-| Период | 2019-01-06 … 2026-12-02 |
-| Заказы / позиции / пользователи | 944 825 / 1 369 742 / 374 068 |
-| Revenue (gross) по годам | 2024: 21.6 млн · 2025: 24.9 млн · 2026: 25.5 млн |
-| `dbt build` | 19 моделей, 97 тестов, 1 seed |
+| Период | 2019-01-06 … 2026-12-05 |
+| Заказы / позиции / пользователи | 948 378 / 1 374 829 / 374 993 |
+| Revenue (gross) по годам | 2024: 21.6 млн · 2025: 24.9 млн · 2026: 25.8 млн |
+| `dbt build` | 21 модель, 119 тестов, 1 seed |
 
 ---
 
@@ -287,9 +298,14 @@ bronze.distribution_centers ─────────────────�
 ```
 
 - Очистка: `created_at <= now()`, `sale_price > 0`, `age BETWEEN 12 AND 100`.
-- Производные поля: `delivery_days`, `is_returned`, `profit`, `full_name`; перекодировка `gender`, `department` → 0/1.
+- Производные поля: `delivery_days`, `profit`, `full_name`; перекодировка `gender`, `department` → 0/1;
+  пустой бренд (24 товара каталога) → `Unknown`. Признак возврата отдельной колонкой не хранится:
+  возврат — это `status = 'Returned'`, одно определение для всех слоёв и мер.
 - Подстановки из словарей: город по стране, название склада.
 - `ReplacingMergeTree(_version)` у orders / order_items, `ReplacingMergeTree(_loaded_at)` у справочных таблиц.
+- Партиция не зависит от момента загрузки: orders / order_items / users — по `created_at`, products — без партиций.
+  ReplacingMergeTree схлопывает версии строки только внутри одной партиции, поэтому все версии одного id
+  должны попадать в одну.
 - Модели, читающие словари, содержат подсказку `-- depends_on: {{ ref('…dict…') }}`: имя словаря в `dictGet()` —
   строка, без подсказки dbt не видит зависимость и может построить MV раньше словаря.
 
@@ -329,7 +345,7 @@ silver.* (FINAL) ──LEFT JOIN──▶ gold.fct__sales_detail (1 строка
     materialized='incremental', incremental_strategy='append',
     engine='ReplacingMergeTree(_loaded_at)', order_by='order_item_id',
     partition_by='toYYYYMM(order_created_at)',
-    post_hook="{{ optimize_table() }}"
+    post_hook="OPTIMIZE TABLE {{ this }} FINAL"
 ) }}
 ...
 {% if is_incremental() %}
@@ -347,24 +363,46 @@ WHERE o.order_created_at >= (
 - Метрики витрины: `total_profit` = `sale_price − cost` (с учётом скидок); `avg_delivery_days` —
   `avgIfOrNull(delivery_days, delivered_at IS NOT NULL)`, только по доставленным (`avgIf` на пустой выборке дал бы `NaN`).
 
-### Снимки ABC-XYZ и RFM
+### Снимки ABC-XYZ и RFM и их история
 
 ```
-gold.fct__sales_detail (FINAL) ──▶ gold.mart__abc_xyz_brands   (1 строка = 1 бренд)
-                               └─▶ gold.mart__rfm_users         (1 строка = 1 покупатель)
+gold.fct__sales_detail (FINAL) ──▶ gold.mart__abc_xyz_brands_history (бренд × месяц) ──последний снимок──▶ gold.mart__abc_xyz_brands
+                               ├─▶ gold.mart__rfm_users_history     (покупатель × месяц)
+                               └─▶ gold.mart__rfm_users             (1 строка = 1 покупатель)
 ```
 
-- `materialized='table'`: пересчитываются целиком при каждом `dbt build` (2.6 тыс. и 270 тыс. строк).
-- Дата снимка — день последнего заказа в данных, а не `today()`: результат детерминирован и сдвигается вместе с данными.
+- `materialized='table'`: пересчитываются целиком при каждом `dbt build`.
 - Продажа = позиция не в статусе Cancelled / Returned — то же определение, что у `net_revenue` в Cube.
 - **ABC-XYZ.** Окно — 12 полных календарных месяцев перед месяцем снимка. Среднее и стандартное отклонение
   помесячных продаж считаются через суммы `sum(units)` и `sum(units²)` по 12 месяцам — месяцы без продаж входят нулём
   без генерации календаря. ABC — накопленная доля выручки (≤ 80% / ≤ 95%), XYZ — CV (≤ 25% / ≤ 50%).
   Основной отдел и категория бренда — `argMax` по выручке.
-- **RFM.** Границы квинтилей R и M — `quantilesExact(0.2, 0.4, 0.6, 0.8)` и сравнение с порогами: `ntile()`
-  раскидал бы одинаковые значения по разным баллам. F — фиксированные пороги 1…5+. Сегмент — `multiIf` по R × F.
-- Тесты: уникальность ключа, `accepted_values` для классов, баллов и сегментов, `relationships` покупателя
-  с silver, `min_value` для выручки, CV, давности и частоты.
+- Ничьи решаются по имени, а выручка в сравнениях округляется до копеек: сумма Float в несколько потоков
+  отличается в последних знаках, и без этого бренды с равной выручкой менялись бы местами от сборки к сборке.
+- **RFM.** Дата снимка — день последнего заказа в данных, а не `today()`: результат детерминирован и сдвигается
+  вместе с данными. Границы квинтилей R и M — `quantilesExact(0.2, 0.4, 0.6, 0.8)` и сравнение с порогами:
+  `ntile()` раскидал бы одинаковые значения по разным баллам. F — фиксированные пороги 1…5+. Сегмент — карта R × F.
+
+**История** — помесячные снимки на первое число месяца за последние 24 месяца (`var('history_months')`):
+63 тыс. строк бренд × снимок и 4,7 млн строк покупатель × снимок.
+
+- Снимки пересчитываются задним числом из текущих данных: все снимки посчитаны по одним правилам и на одних
+  статусах, поэтому разница между снимками — изменение спроса и поведения, а не данных.
+- Сетка дат — макрос `monthly_snapshots()`: `addMonths(последний месяц, −n)` по `numbers(25)`.
+- ABC-XYZ: позиции сначала сворачиваются до бренд × отдел × категория × месяц (`uniqExactState` для товаров),
+  затем каждому снимку достаются 12 месяцев своего окна — в сотни раз меньше строк, чем позиций.
+- RFM: покупатель × месяц, снимку достаются все месяцы до него; квинтили R и M — свои у каждого снимка.
+- Переход: `prev_abc_xyz_class` / `prev_segment` — класс месяцем раньше через `lagInFrame` по окну бренда
+  (покупателя). Строка годится в «прошлое», только если это ровно предыдущий месяц, иначе `New`: бренда не было
+  в прошлом окне, покупатель ещё не покупал. Для этого считается на один снимок больше, самый ранний
+  служит только «прошлым» и в витрину не попадает.
+- `revenue_share` и `buyers_share` — доли внутри снимка, поэтому мера в Cube остаётся аддитивной суммой.
+- **Текущий снимок ABC-XYZ — срез истории.** Окно текущего снимка (12 месяцев перед месяцем последнего заказа)
+  совпадает с окном последнего снимка истории, поэтому `mart__abc_xyz_brands` берёт его строки, подставляя
+  дату последнего заказа: расчёт один, цифры двух витрин совпадают по построению.
+- Тесты: уникальность ключа (`unique_combination` по снимку и бренду / покупателю), `accepted_values`
+  для классов, баллов, сегментов и переходов, `relationships` покупателя с silver, `min_value` для выручки,
+  CV, давности и частоты.
 
 ## Cube (схема для семантического слоя)
 
@@ -392,12 +430,12 @@ gold.fct__sales_detail (FINAL) ──▶ gold.mart__abc_xyz_brands   (1 стро
 
 # Тесты
 
-`dbt build`: 97 тестов. Один `WARN` — аномалия исходника `not_before` (см. выше), остальные `PASS`.
+`dbt build`: 119 тестов. Один `WARN` — аномалия исходника `not_before` (см. выше), остальные `PASS`.
 
 | Тест | Где | Замечание для ClickHouse |
 |---|---|---|
 | `unique` | ключи, `(id, _version)` | в ReplacingMergeTree полезен и в silver/gold: дубли живут до слияния |
-| `not_null` | `Nullable`-колонки | на не-Nullable бесполезен: NULL при вставке уже стал `0` / `''` |
+| `not_null` | только `Nullable`-колонки (`department` товара) | на не-Nullable не падает никогда: NULL при вставке уже стал `0` / `''` — там `not_default` |
 | `accepted_values` | статусы, флаги 0/1 | для чисел `quote: false`; NULL пропускает |
 | `relationships` | внешние ключи | `severity: warn`, если родителя отфильтровали в silver |
 
@@ -409,37 +447,34 @@ gold.fct__sales_detail (FINAL) ──▶ gold.mart__abc_xyz_brands   (1 стро
 | `no_string_null_values` | нет строки `'null'` |
 | `is_valid_sku_length` | длина SKU = 32 символа (`char_length`) |
 | `not_before` | дата не раньше другой даты (`other_column`), NULL пропускаются: отгрузка → доставка → возврат |
+| `not_default` | значение не равно значению по умолчанию своего типа (`0`, `''`, `1970-01-01`) — замена `not_null` для не-Nullable колонок: ключи, даты, бренд |
+| `unique_combination` | уникальность набора колонок (`columns: [snapshot_date, brand]`) — ключ истории |
 
 Принципы: тест там, где колонка **меняется**; без тавтологий (`WHERE sale_price > 0` в модели уже гарантирует `> 0`);
 в описании колонки — где гарантия; `warn` — «знать, но сборку не останавливать».
 
 ---
 
-# Макросы и индексы
+# Макросы
 
 | Макрос | Назначение |
 |---|---|
 | `generate_schema_name` | custom schema как есть (`bronze`, а не `dwh_bronze`) |
-| `create_audit_log` | `on-run-start`: создаёт `audit.load_log` |
-| `optimize_table` | `OPTIMIZE TABLE {{ this }} FINAL` в post-hook |
-| `add_index` | Data Skipping Index через `ALTER TABLE … ADD INDEX IF NOT EXISTS` |
+| `is_sold(status)` | позиция осталась у покупателя: `status NOT IN ('Cancelled', 'Returned')` |
+| `department_label(col)` | `1 / 0` → `Men / Women` |
+| `abc_class(cum_share)`, `xyz_class(cv)` | пороги классов ABC (80% / 95%) и XYZ (25% / 50%) |
+| `quintile_score(value, q, higher_is_better)` | балл 1…5 по границам квинтилей; для давности шкала обратная |
+| `rfm_segment(r, f)` | карта RFM-сегментов по R × F |
+| `monthly_snapshots()` | даты помесячных снимков истории |
 
-Подключение индекса к модели (пример):
+Бизнес-правила живут в одном файле `dbt/macros/business_rules.sql`: текущие снимки и история считаются по одним
+формулам, и порог меняется в одном месте. Параметры окон — переменные проекта в `dbt_project.yml`:
 
-```python
-post_hook=[
-    "{{ add_index('idx_email', '(email)', 'bloom_filter') }}",   # сначала индекс
-    "{{ optimize_table() }}"                                     # потом слияние — индекс построится по всем данным
-]
+```yaml
+vars:
+  abc_xyz_window_months: 12   # окно ABC-XYZ: полных календарных месяцев перед месяцем снимка
+  history_months: 24          # глубина истории ABC-XYZ и RFM: помесячных снимков
 ```
-
-| Тип индекса | Подходит | Не подходит |
-|---|---|---|
-| `minmax` | даты, коррелирующие с `ORDER BY` | `sale_price`, `age` — в каждой грануле весь диапазон |
-| `bloom_filter` | точечный поиск: `email`, `sku`, `user_id` | диапазоны |
-| `set(N)` | значения, сгруппированные сортировкой | `gender` вперемешку |
-
-Проверка: `EXPLAIN indexes = 1 SELECT …` → в блоке `Skip` строка `Granules: 3/23`.
 
 ---
 
@@ -465,10 +500,10 @@ Cube cubes/:   order_items ──many_to_one──▶ orders ──many_to_one�
                     ├──────many_to_one─────────────────────────────▶ users
                     └──────many_to_one─────────────────────────────▶ products
                users ──one_to_many──▶ order_items      (корень когорт)
-               rfm_users ──many_to_one──▶ users        (атрибуты покупателя для фильтров)
-               abc_xyz_brands                          (без связей)
+               rfm_users, rfm_users_history ──many_to_one──▶ users   (атрибуты покупателя для фильтров)
+               abc_xyz_brands, abc_xyz_brands_history               (без связей)
 Cube views/:   sales (корень order_items) · orders_overview (корень orders) · cohorts (корень users)
-               abc_xyz (корень abc_xyz_brands) · rfm (корень rfm_users)
+               abc_xyz · rfm · abc_xyz_history · rfm_history
 Superset:      датасеты только на views
 ```
 
@@ -479,6 +514,11 @@ Superset:      датасеты только на views
 - Горизонты в `title` — с ведущими нулями (`ARPU D007`, `ARPU D030`): легенда и тултипы Superset
   сортируют подписи как строки. В шаблоне: `D{% if h < 10 %}00{% elif h < 100 %}0{% endif %}{{ h }}`.
   Имена мер (`arpu_d7`) остаются без нулей.
+- У истории ключ составной: `concat(snapshot_date, '|', brand)`. Дата снимка есть и как время (`snapshot_date`,
+  для трендов), и строкой (`snapshot` = `toString(snapshot_date)`, для фильтра одного снимка): значение
+  фильтра по time-измерению Superset передаёт как `2026-12-01T00:00:00.000Z`, а колонка в ClickHouse — `Date`.
+- Имя куба и view не совпадают (`abc_xyz_brands_history` → view `abc_xyz_history`): одно имя на двоих
+  Cube не компилирует.
 
 ## Меры продаж
 
@@ -495,8 +535,8 @@ net_revenue − net_cost = net_margin;   net_margin_pct = net_margin / net_reven
 | `cancelled_revenue`, `returned_revenue` | sum + filter | `status = 'Cancelled'` / `'Returned'` |
 | `net_revenue`, `net_cost`, `net_margin` | sum + filter | `status NOT IN ('Cancelled', 'Returned')` |
 | `margin_pct`, `net_margin_pct`, `return_rate`, `net_revenue_share` | number | `1.0 * {a} / nullIf({b}, 0)` |
-| `orders_count`, `buyers` | count_distinct | пересчитываются на гранулярности запроса |
-| `avg_check` | number | `{revenue} / nullIf({orders_count}, 0)` |
+| `orders_count`, `net_orders_count`, `buyers` | count_distinct | пересчитываются на гранулярности запроса; `net_orders_count` — заказы с выкупленными позициями |
+| `avg_check` | number | `{net_revenue} / nullIf({net_orders_count}, 0)` |
 
 Оконных мер (`rolling_window`) в модели нет: Cube генерирует для них non-equi JOIN, который ClickHouse 24.8
 не выполняет. Нарастающий итог и скользящие окна считает Superset (Advanced analytics → Cumulative sum / Rolling window).
@@ -508,10 +548,10 @@ pre_aggregations:
   - name: sales_daily
     type: rollup
     external: true                       # Cube Store
-    measures: [count, revenue, net_revenue, total_cost, margin, net_margin,
-               returned_count, returned_revenue, cancelled_revenue, net_cost]
-    dimensions: [status, products.department, products.category,
-                 users.country, users.age_group, users.traffic_source]
+    measures: [count, revenue, net_revenue, total_cost, margin, net_margin, returned_count,
+               returned_revenue, cancelled_revenue, net_cost, delivery_days_sum, delivered_count]
+    dimensions: [status, products.department, products.category, products.distribution_center_name,
+                 users.country, users.age_group, users.gender, users.traffic_source]
     time_dimension: order_created_at
     granularity: day                     # дни досуммируются в недели / месяцы / годы
     partition_granularity: year
@@ -524,13 +564,17 @@ pre_aggregations:
         columns: [products.department, users.country]
     refresh_key:
       sql: SELECT max(_loaded_at), count() FROM cube.fct_order_items
-      every: 10 minute
+      every: 1 minute
 ```
 
 - В rollup только аддитивные меры; `margin_pct`, `return_rate` и другие отношения считаются поверх них.
+  Средние — тоже через суммы: `avg_delivery_days = delivery_days_sum / delivered_count`, `avg_sale_price =
+  revenue / count`. Мера `type: avg` из дневного rollup в недели не досуммируется, и такой запрос шёл бы мимо rollup.
 - Запрос попадает в rollup, если все его меры и измерения есть в rollup, а гранулярность ≥ day.
   Тогда в ClickHouse он не идёт вовсе (видно по `system.query_log`). `count_distinct` и разрез по `brand` — мимо rollup.
 - `refresh_key` по данным, а не по таймеру: новая версия CDC в старой партиции тоже вызывает пересборку.
+  Проверка раз в минуту дешёвая (`max` и `count` по одной таблице), поэтому через пару минут после `dbt build`
+  rollup уже свежий.
 - Диапазон партиций задан явно: по умолчанию Cube берёт min/max дат из данных и кэширует его отдельно от `refresh_key`.
 
 ## Когорты: техническое устройство
@@ -581,7 +625,7 @@ curl -s -G http://localhost:4000/cubejs-api/v1/load \
 # Superset ↔ Cube
 
 - Подключение как PostgreSQL к Cube SQL API: `postgresql://<CUBE_SQL_USER>:<CUBE_SQL_PASSWORD>@cube:15432/cube`.
-- Датасеты только на views: `sales`, `cohorts`, `abc_xyz`, `rfm`. Метрика датасета — ссылка на меру: `MEASURE(net_revenue)`.
+- Датасеты только на views: `sales`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history`. Метрика датасета — ссылка на меру: `MEASURE(net_revenue)`.
 - Цепочка: Superset (SQL Postgres) → Cube SQL API → запрос к кубу → rollup в Cube Store или SQL в ClickHouse.
 - `Time grain` Superset превращается в `DATE_TRUNC` и уходит в Cube как гранулярность.
 
@@ -684,6 +728,6 @@ SELECT max(created_at) FROM raw.ecommerce__orders;
 # Что дальше
 
 - [ ] Доработки дашборда и экспорт его в yaml — в [BI_README.md](BI_README.md#что-дальше).
-- [ ] `fresh_data.py --apply` по расписанию (cron / launchd).
+- [ ] `./refresh.sh` по расписанию (cron / launchd).
 - [ ] Production-режим Cube (`CUBEJS_DEV_MODE=false`, JWT) — кубы скрыты, наружу только views.
 - [ ] Нормализация стран (Brasil/Brazil, Deutschland/Germany, España/Spain) в silver.

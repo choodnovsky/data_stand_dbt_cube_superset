@@ -1,0 +1,91 @@
+version: 2
+
+models:
+  - name: gold__mart__abc_xyz_brands_history
+    description: >
+      Золотой слой. История ABC-XYZ брендов: помесячные снимки за 24 месяца, 1 строка = бренд × снимок.
+      Снимок на первое число месяца, окно — 12 полных месяцев перед ним; правила классов как в
+      gold__mart__abc_xyz_brands. Пересчитывается целиком при каждом dbt build из текущих данных.
+      prev_* — класс бренда месяцем раньше, для матрицы переходов.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ['snapshot_date', 'brand']
+
+    columns:
+      - name: snapshot_date
+        description: Дата снимка — первое число месяца.
+        data_tests:
+          - not_default
+      - name: window_start
+        description: Первый день окна (12 месяцев до снимка).
+      - name: window_end
+        description: Последний день окна (день перед снимком).
+      - name: brand
+        description: Бренд.
+        data_tests:
+          - not_default
+      - name: main_department
+        description: Отдел (Men / Women) с наибольшей net-выручкой бренда в окне.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Men', 'Women']
+      - name: main_category
+        description: Категория с наибольшей net-выручкой бренда в окне.
+      - name: products_sold
+        description: Разных товаров бренда продано в окне.
+      - name: net_revenue
+        description: Net-выручка бренда за окно.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+      - name: units
+        description: Продано позиций (штук) за окно.
+      - name: months_with_sales
+        description: Месяцев окна с продажами (1…12).
+      - name: avg_monthly_units
+        description: Средние продажи в месяц, шт.; месяцы без продаж — ноль.
+      - name: std_monthly_units
+        description: Стандартное отклонение помесячных продаж, шт.
+      - name: demand_cv
+        description: Коэффициент вариации спроса = std / avg.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+      - name: revenue_share
+        description: Доля бренда в net-выручке всех брендов за окно снимка.
+      - name: cum_revenue_share
+        description: Накопленная доля выручки внутри снимка.
+      - name: revenue_rank
+        description: Место бренда по net-выручке внутри снимка.
+      - name: abc_class
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['A', 'B', 'C']
+      - name: xyz_class
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['X', 'Y', 'Z']
+      - name: abc_xyz_class
+        description: Комбинированный класс, например AX.
+      - name: prev_abc_class
+        description: ABC-класс месяцем раньше; New — в прошлом снимке бренда не было.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['A', 'B', 'C', 'New']
+      - name: prev_abc_xyz_class
+        description: ABC-XYZ класс месяцем раньше; New — в прошлом снимке бренда не было.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['AX', 'AY', 'AZ', 'BX', 'BY', 'BZ', 'CX', 'CY', 'CZ', 'New']
+      - name: class_changed
+        description: 1, если ABC-XYZ класс отличается от прошлого снимка (включая появление бренда).
+      - name: _loaded_at
+        description: Дата и время расчёта витрины.

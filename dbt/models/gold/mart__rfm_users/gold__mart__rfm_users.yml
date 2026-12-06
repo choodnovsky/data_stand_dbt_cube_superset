@@ -11,12 +11,12 @@ models:
       - name: snapshot_date
         description: Дата снимка = день последнего заказа в данных.
         data_tests:
-          - not_null
+          - not_default
       - name: user_id
         description: Покупатель. Ключ витрины.
         data_tests:
           - unique
-          - not_null
+          - not_default
           - relationships:
               arguments:
                 to: ref('silver__ecommerce__users')

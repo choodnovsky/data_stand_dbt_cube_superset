@@ -15,7 +15,7 @@ SELECT
     , name                      AS product_name
     , brand
     , category
-    , multiIf(department = 1, 'Men', department = 0, 'Women', 'Unknown') AS department
+    , {{ department_label('department') }} AS department
     , sku
     , cost
     , retail_price

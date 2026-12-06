@@ -47,9 +47,6 @@ models:
               arguments:
                 min_value: 0
 
-      - name: is_returned
-        description: Признак возврата заказа (1 — возвращён, 0 — нет).
-
       - name: _version
         description: >
           Версия CDC (момент выгрузки строки в raw) — ключ версии ReplacingMergeTree:
