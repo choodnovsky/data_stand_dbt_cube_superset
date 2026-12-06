@@ -183,6 +183,27 @@ footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px
   <div class="grid"><div class="card w12"><h3>RFM segments</h3><div class="tbl" id="t_rfm"></div></div></div>
 </section>
 
+<section id="history">
+  <div class="grid"><div class="card w12 note">
+    <b>History — monthly snapshots.</b> ABC-XYZ and RFM recalculated on the 1st of every month by the same rules as the
+    snapshot tabs. <b>Trends</b> show the last 12 snapshots; <b>transition matrices</b> show the latest one
+    (<span id="hist_snap"></span>): rows — class / segment a month earlier, columns — now, colour — share of the row.
+    <i>New</i> — the brand had no sales in the previous window / the buyer had not bought yet.
+  </div></div>
+  <div class="grid">
+    <div class="card w6"><h3>Revenue share by ABC-XYZ class, monthly snapshots</h3><div class="chart" id="c_abc_hist"></div></div>
+    <div class="card w6"><h3>Brands changing ABC-XYZ class</h3><div class="chart" id="c_abc_moved"></div></div>
+  </div>
+  <div class="grid">
+    <div class="card w6"><h3>Buyers share by RFM segment, monthly snapshots</h3><div class="chart" id="c_rfm_hist"></div></div>
+    <div class="card w6"><h3>Buyers entering a segment, by segment</h3><div class="chart" id="c_rfm_moved"></div></div>
+  </div>
+  <div class="grid"><div class="card w12"><h3>ABC-XYZ transitions: previous month (rows) → snapshot (columns)</h3>
+    <div class="chart l" id="c_abc_trans"></div></div></div>
+  <div class="grid"><div class="card w12"><h3>RFM transitions: previous month (rows) → snapshot (columns)</h3>
+    <div class="chart l" id="c_rfm_trans"></div></div></div>
+</section>
+
 <section id="formulas"><div class="grid"><div class="card w12 md">
   <h4>Revenue funnel (Sales)</h4>
   <table><tr><th>Metric</th><th>Formula</th></tr>
@@ -234,6 +255,8 @@ const PAL = ['#1FA8C9', '#454E7C', '#5AC189', '#FF7F44', '#666666', '#E04355', '
              '#3CCCCB', '#A38F79', '#8FD3E4', '#A1A6BD', '#ACE1C4', '#FEC0A1', '#B2B2B2', '#EFA1AA'];
 const GOLD = '#D4AD78', MUTED = '#9C9AA8', TEXT = '#ECE9E4', GRIDC = '#34343F';
 const HEAT = ['#2B2B36', '#5B4C38', '#A98A5E', '#D4AD78', '#F2D9B0'];
+// цвет сегмента RFM — один на всех вкладках
+const SEG_COL = Object.fromEntries(D.rfm_segments.map((r, i) => [r.segment, PAL[i % PAL.length]]));
 
 // --- форматы ---
 const smart = v => v == null ? '' : Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(Math.abs(v) >= 1e7 ? 1 : 2) + 'M'
@@ -246,9 +269,10 @@ const uniq = a => [...new Set(a)];
 const sum = (a, f) => a.reduce((s, r) => s + (f(r) || 0), 0);
 const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 // длинные строки Cube → x × серии: xs по возрастанию, серии по убыванию итога, val(x, s) — значение ячейки
+// (повторы одной пары x × серия складываются)
 function pivot(rows, x, s, v) {
   const cell = {}, tot = {};
-  rows.forEach(r => { cell[r[x] + '|' + r[s]] = r[v]; tot[r[s]] = (tot[r[s]] || 0) + (r[v] || 0); });
+  rows.forEach(r => { const k = r[x] + '|' + r[s]; cell[k] = k in cell ? cell[k] + (r[v] || 0) : r[v]; tot[r[s]] = (tot[r[s]] || 0) + (r[v] || 0); });
   return {xs: uniq(rows.map(r => r[x])).sort(), ss: Object.keys(tot).sort((a, b) => tot[b] - tot[a]),
           val: (xv, sv) => cell[xv + '|' + sv]};
 }
@@ -300,7 +324,7 @@ function heat(id, xs, ys, cells, fmt, opts = {}) {
   const vals = cells.map(c => c[2]).filter(v => v != null);
   draw(id, {
     tooltip: {...BASE.tooltip, formatter: p => `${ys[p.value[1]]} · ${xs[p.value[0]]}: <b>${fmt(p.value[3] ?? p.value[2])}</b>`},
-    grid: opts.left ? {left: opts.left, right: 12, top: 8, bottom: 28, containLabel: false}
+    grid: opts.left ? {left: opts.left, right: 12, top: 8, bottom: opts.bottom ?? 28, containLabel: false}
                     : {left: 8, right: 12, top: 8, bottom: opts.bottom ?? 8, containLabel: true},
     xAxis: axis({type: 'category', data: xs, splitArea: {show: false}, splitLine: {show: false},
       name: opts.xname, nameLocation: 'middle', nameGap: 26, nameTextStyle: {color: MUTED},
@@ -548,7 +572,7 @@ function abc() {
 
 // ---------------- RFM ----------------
 function rfm() {
-  const s = D.rfm_segments, col = Object.fromEntries(s.map((r, i) => [r.segment, PAL[i % PAL.length]]));
+  const s = D.rfm_segments, col = SEG_COL;
   draw('c_rfm_tree', {
     tooltip: {...BASE.tooltip, formatter: p => `${p.name}: <b>${int(p.value)}</b> buyers`},
     series: [{type: 'treemap', roam: false, nodeClick: false, breadcrumb: {show: false}, width: '100%', height: '100%',
@@ -569,9 +593,46 @@ function rfm() {
     {t: 'Avg revenue per buyer', k: 'avg_monetary', f: v => dec(v)}, {t: 'Revenue (net, lifetime)', k: 'monetary', f: int}], s);
 }
 
+// ---------------- History ----------------
+function snapshots() {
+  document.getElementById('hist_snap').textContent = D.meta.history_snapshot;
+  const trend = (id, rows, series, value, {share = false, stack = 'h', color} = {}) => {
+    const t = pivot(rows, 'snapshot_date', series, value);
+    draw(id, {
+      tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: share ? v => pct(v) : int},
+      xAxis: axis({type: 'category', boundaryGap: !share, data: t.xs.map(mon), splitLine: {show: false}}),
+      yAxis: axis({type: 'value', max: share ? 1 : null, axisLabel: {color: MUTED, formatter: share ? v => pct(v, 0) : smart}}),
+      // классы ABC-XYZ — по алфавиту, сегменты RFM (у них свой цвет) — по величине
+      series: (color ? t.ss : [...t.ss].sort()).map(s => ({name: s, stack, type: share ? 'line' : 'bar',
+        ...(share ? {areaStyle: {opacity: .75}, symbol: 'none'} : {}),
+        ...(color ? {itemStyle: {color: color(s)}, lineStyle: {color: color(s)}} : {}),
+        data: t.xs.map(x => t.val(x, s) || 0)})),
+    });
+  };
+  const A = D.abc_history, R = D.rfm_history;
+  trend('c_abc_hist', A, 'abc_xyz_class', 'revenue_share', {share: true});
+  // сменившие класс — по новому классу ABC: складываем AX/AY/AZ → A
+  trend('c_abc_moved', A.map(r => ({...r, abc: r.abc_xyz_class[0]})), 'abc', 'changed_brands');
+  trend('c_rfm_hist', R, 'segment', 'buyers_share', {share: true, color: s => SEG_COL[s]});
+  trend('c_rfm_moved', R, 'segment', 'moved_buyers', {color: s => SEG_COL[s]});
+
+  // матрица переходов: строки — откуда (сверху вниз), столбцы — куда; цвет — доля строки, подпись — количество
+  const matrix = (id, rows, from, to, value, order, left) => {
+    const ys = ['New', ...order].filter(c => rows.some(r => r[from] === c)).reverse();
+    const xs = order.filter(c => rows.some(r => r[to] === c));
+    const tot = {}; rows.forEach(r => tot[r[from]] = (tot[r[from]] || 0) + r[value]);
+    heat(id, xs, ys, rows.map(r => [xs.indexOf(r[to]), ys.indexOf(r[from]), r[value] / tot[r[from]], r[value]]), int,
+         {left, ...(left > 100 ? {rotate: 30, bottom: 80} : {})});           // длинные имена сегментов — наклоном
+  };
+  const classes = uniq(D.abc_matrix.map(r => r.abc_class + r.xyz_class)).sort();
+  matrix('c_abc_trans', D.abc_transitions, 'prev_abc_xyz_class', 'abc_xyz_class', 'brands', classes, 60);
+  matrix('c_rfm_trans', D.rfm_transitions, 'prev_segment', 'segment', 'buyers', D.rfm_segments.map(r => r.segment), 140);
+}
+
 // ---------------- вкладки ----------------
 const TABS = [['overview', 'Overview', overview], ['sales', 'Sales', sales], ['logistics', 'Logistics', logistics],
-  ['cohorts', 'Cohorts', cohorts], ['abc', 'ABC-XYZ', abc], ['rfm', 'RFM', rfm], ['formulas', 'Formulas description', null]];
+  ['cohorts', 'Cohorts', cohorts], ['abc', 'ABC-XYZ', abc], ['rfm', 'RFM', rfm], ['history', 'History', snapshots],
+  ['formulas', 'Formulas description', null]];
 const done = {};
 function show(id) {
   TABS.forEach(([t]) => { document.getElementById(t).classList.toggle('on', t === id);

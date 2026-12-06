@@ -7,5 +7,5 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-python3 scripts/fresh_data.py --apply --no-dbt
+python3 scripts/fresh_data.py --apply
 docker compose run --rm dbt build

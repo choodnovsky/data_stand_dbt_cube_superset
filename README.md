@@ -43,7 +43,7 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | `.env.example`, `gen_env.sh` | шаблон секретов и генератор `.env` со случайными паролями |
 | `refresh.sh` | ежедневное обновление: новые дни и CDC в raw, затем `dbt build` |
 | `scripts/create_raw.sql` | DDL сырого слоя `raw` |
-| `scripts/fresh_data.py` | «живой» источник: первичная загрузка CSV, история и новые дни до вчера, CDC статусов, `dbt build` |
+| `scripts/fresh_data.py` | «живой» источник: первичная загрузка CSV, история и новые дни до вчера, CDC статусов |
 | `scripts/load_raw_from_csv.sql` | заливка CSV в raw: вручную или из `fresh_data.py --reset` (скрипт выполняет те же INSERT) |
 | `dbt/` | dbt-проект: модели bronze / silver / gold / cube, seeds, макросы бизнес-правил, тесты, Dockerfile |
 | `cube/model/cubes/` | кубы `order_items`, `orders`, `users`, `products`, `abc_xyz_brands`, `rfm_users`, `abc_xyz_brands_history`, `rfm_users_history`: меры, измерения, связи, rollup |
@@ -98,14 +98,19 @@ docker compose exec -T clickhouse clickhouse-client -u "$CH_USER" --password "$C
 python3 scripts/fresh_data.py --reset --apply
 ```
 
-Одна команда: CSV → raw, все модели dbt, генерация истории от конца исходника (2024-01-17) до вчера,
-`dbt build`. Дальше раз в день:
+```bash
+docker compose run --rm dbt build
+```
+
+Первая команда пересоздаёт модели dbt пустыми, заливает CSV в raw и генерирует историю от конца исходника
+(2024-01-17) до вчера; bronze и silver наполняются MV по ходу вставки. Вторая собирает gold и cube и прогоняет тесты.
+Дальше раз в день:
 
 ```bash
 ./refresh.sh
 ```
 
-Скрипт выполняет две команды по очереди: `fresh_data.py --apply --no-dbt` дописывает в raw новые дни и смену
+Скрипт выполняет две команды по очереди: `fresh_data.py --apply` дописывает в raw новые дни и смену
 статусов (bronze и silver обновляются MV в момент вставки), затем `docker compose run --rm dbt build` пересобирает
 gold и cube и прогоняет тесты. Cube замечает новые данные сам (`refresh_key` раз в минуту) и пересобирает rollup;
 в Superset после этого — ⋯ → Refresh dashboard.
@@ -169,7 +174,7 @@ docker compose exec superset superset init
 ### 6. Статическое демо (GitHub Pages)
 
 Superset — серверное приложение, на GitHub Pages его не поднять. Поэтому в репозитории лежит статический снимок
-дашборда: те же вкладки, кроме History, те же меры Cube, но данные зафиксированы на дату выгрузки, а фильтров нет.
+дашборда: те же вкладки и меры Cube, но данные зафиксированы на дату выгрузки, а фильтров нет.
 Демо: <https://choodnovsky.github.io/data_stand_dbt_cube_superset/>.
 
 ```bash
@@ -178,9 +183,9 @@ python3 scripts/build_demo.py
 
 | Шаг | Что происходит |
 |---|---|
-| окно | берётся из витрины ABC-XYZ: 12 полных месяцев до месяца последнего заказа; KPI сравниваются с 12 месяцами перед окном, когорты — за 24 месяца |
-| данные | запросы к Cube REST API (`/cubejs-api/v1/load`, JWT из `CUBE_API_SECRET`) к тем же views, что у Superset: `sales`, `cohorts`, `abc_xyz`, `rfm` |
-| `docs/data.js` | результат одним объектом `window.DEMO` (~220 КБ); 2,6 тыс. брендов ABC-XYZ — колонками, а не объектами, чтобы файл был компактным |
+| окно | берётся из витрины ABC-XYZ: 12 полных месяцев до месяца последнего заказа; KPI сравниваются с 12 месяцами перед окном, когорты — за 24 месяца; History — последние 12 помесячных снимков, матрицы переходов — последний снимок |
+| данные | запросы к Cube REST API (`/cubejs-api/v1/load`, JWT из `CUBE_API_SECRET`) к тем же views, что у Superset: `sales`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history` |
+| `docs/data.js` | результат одним объектом `window.DEMO` (~250 КБ); 2,6 тыс. брендов ABC-XYZ — колонками, а не объектами, чтобы файл был компактным |
 | `docs/index.html` | страница без сборки: ECharts из CDN с проверкой целостности (SRI), тема и шрифт как в Superset; вкладка рисуется при первом открытии, адрес вкладки — в `#hash` (`…/#rfm`) |
 | `docs/.nojekyll` | GitHub Pages отдаёт файлы как есть, без обработки Jekyll |
 
@@ -202,15 +207,15 @@ python3 scripts/build_demo.py
 
 ```bash
 python3 scripts/fresh_data.py                  # dry-run: что будет сделано
-python3 scripts/fresh_data.py --apply          # новые дни до вчера + CDC статусов + dbt build (./refresh.sh)
-python3 scripts/fresh_data.py --reset --apply  # первичная загрузка: raw из data/*.csv + история до вчера + dbt
-python3 scripts/fresh_data.py --db raw_test --apply --no-dbt   # прогон на копии raw, без dbt
+python3 scripts/fresh_data.py --apply          # новые дни до вчера + CDC статусов
+python3 scripts/fresh_data.py --reset --apply  # первичная загрузка: пустые модели, raw из data/*.csv, история до вчера
+python3 scripts/fresh_data.py --db raw_test --apply   # прогон на копии raw, модели не трогаются
 ```
 
 | Режим | Шаги |
 |---|---|
-| `--reset --apply` | `TRUNCATE` raw → `dbt build --full-refresh --exclude resource_type:seed` (пустые модели) → CSV → raw теми же INSERT, что в `scripts/load_raw_from_csv.sql` (сначала `distribution_centers` + `SYSTEM RELOAD DICTIONARY`) → история до вчера → `dbt build` |
-| `--apply` | дни после последнего сгенерированного до вчера → новые версии заказов со сменившимся статусом → `dbt build`. Пропущенные дни догоняются сами |
+| `--reset --apply` | `TRUNCATE` raw → `dbt build --full-refresh --exclude resource_type:seed` (пустые модели) → CSV → raw теми же INSERT, что в `scripts/load_raw_from_csv.sql` (сначала `distribution_centers` + `SYSTEM RELOAD DICTIONARY`) → история до вчера |
+| `--apply` | дни после последнего сгенерированного до вчера → новые версии заказов со сменившимся статусом. Пропущенные дни догоняются сами |
 
 Порядок первичной загрузки: сначала пустые модели, потом заливка. MV в ClickHouse срабатывают на `INSERT`,
 поэтому строки сами проходят raw → bronze → silver в момент вставки. Seed исключён из `--full-refresh`:

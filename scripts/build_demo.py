@@ -29,10 +29,13 @@ API = "http://localhost:4000/cubejs-api/v1/load"
 
 def token(secret):
     """JWT для Cube REST API, подписанный CUBE_API_SECRET из корневого .env."""
-    b64 = lambda d: base64.urlsafe_b64encode(json.dumps(d).encode()).rstrip(b"=")
+    def b64(part):
+        return base64.urlsafe_b64encode(part).rstrip(b"=")
+
     now = int(time.time())
-    head = b64({"alg": "HS256", "typ": "JWT"}) + b"." + b64({"iat": now, "exp": now + 3600})
-    sig = base64.urlsafe_b64encode(hmac.new(secret.encode(), head, hashlib.sha256).digest()).rstrip(b"=")
+    claims = ({"alg": "HS256", "typ": "JWT"}, {"iat": now, "exp": now + 3600})
+    head = b".".join(b64(json.dumps(d).encode()) for d in claims)
+    sig = b64(hmac.new(secret.encode(), head, hashlib.sha256).digest())
     return (head + b"." + sig).decode()
 
 
@@ -101,25 +104,29 @@ def main():
         "kpi": {"cur": sales(kpi_m, date_range=cur)[0], "prev": sales(kpi_m, date_range=prev)[0]},
     }
 
+    # порядок строк задан везде явно: без него Cube отдаёт их как придётся, и data.js менялся бы без изменения данных
     # --- Overview ---
-    data["traffic"] = sales(["net_revenue"], ["traffic_source"], cur, "month")
-    data["buyers"] = sales(["buyers"], ["gender", "age_group"], cur)
+    data["traffic"] = sales(["net_revenue"], ["traffic_source"], cur, "month",
+                            order={"order_created_at": "asc", "traffic_source": "asc"})
+    data["buyers"] = sales(["buyers"], ["gender", "age_group"], cur, order={"gender": "asc", "age_group": "asc"})
 
     # --- Sales ---
     data["monthly"] = sales(["revenue", "net_revenue", "avg_delivery_days", "return_rate", "count"],
                             date_range=cur, granularity="month")
     # аддитивные меры по отдел × категория: доли и средние считаются в браузере из сумм
     data["categories"] = sales(["count", "returned_count", "revenue", "net_revenue", "net_margin"],
-                               ["department", "category"], cur)
-    data["category_month"] = sales(["net_revenue"], ["category"], cur, "month")
+                               ["department", "category"], cur, order={"department": "asc", "category": "asc"})
+    data["category_month"] = sales(["net_revenue"], ["category"], cur, "month",
+                                   order={"order_created_at": "asc", "category": "asc"})
     data["brands"] = sales(["orders_count", "revenue", "cancelled_revenue", "returned_revenue", "net_revenue",
                             "net_cost", "net_margin", "net_margin_pct"], ["brand"], cur,
                            order={"net_revenue": "desc"}, limit=20)
     data["countries"] = sales(["net_revenue"], ["country"], cur, order={"net_revenue": "desc"}, limit=10)
-    data["status"] = sales(["count"], ["item_status"], cur)
+    data["status"] = sales(["count"], ["item_status"], cur, order={"item_status": "asc"})
 
     # --- Logistics ---
-    data["status_month"] = sales(["count"], ["item_status"], cur, "month")
+    data["status_month"] = sales(["count"], ["item_status"], cur, "month",
+                                 order={"order_created_at": "asc", "item_status": "asc"})
     data["dc"] = sales(["count", "avg_delivery_days", "returned_count", "return_rate", "net_revenue"],
                        ["distribution_center_name"], cur, order={"count": "desc"})
 
@@ -133,28 +140,55 @@ def main():
     data["horizons"] = hz
     data["new_buyers"] = query({"measures": ["cohorts.cohort_size"], "dimensions": ["cohorts.traffic_source"],
                                 "timeDimensions": [{"dimension": "cohorts.cohort_date", "granularity": "month",
-                                                    "dateRange": cur}]})
+                                                    "dateRange": cur}],
+                                "order": {"cohorts.cohort_date": "asc", "cohorts.traffic_source": "asc"}})
 
     # --- ABC-XYZ (снимок) ---
     data["abc_matrix"] = query({"measures": ["abc_xyz.brands", "abc_xyz.revenue_share"],
-                                "dimensions": ["abc_xyz.abc_class", "abc_xyz.xyz_class"]})
+                                "dimensions": ["abc_xyz.abc_class", "abc_xyz.xyz_class"],
+                                "order": {"abc_xyz.abc_class": "asc", "abc_xyz.xyz_class": "asc"}})
     # 2.6 тыс. брендов — компактно: колонки отдельно, строки массивами (иначе имена ключей — 2/3 объёма)
     cols = ["brand", "abc_xyz_class", "department", "category", "net_revenue", "units", "demand_cv", "revenue_share"]
+    digits = {"net_revenue": None, "demand_cv": 3, "revenue_share": 6}       # None → целое
     brands = query({"measures": ["abc_xyz.net_revenue", "abc_xyz.units", "abc_xyz.demand_cv", "abc_xyz.revenue_share"],
                     "dimensions": ["abc_xyz.brand", "abc_xyz.abc_xyz_class", "abc_xyz.department",
                                    "abc_xyz.category"],
                     "order": {"abc_xyz.net_revenue": "desc"}, "limit": 5000})
-    data["abc_brands"] = {"cols": cols, "rows": [[round(r[c], 6) if c == "revenue_share" else
-                                                  round(r[c]) if c == "net_revenue" else
-                                                  round(r[c], 3) if c == "demand_cv" else r[c]
-                                                  for c in cols] for r in brands]}
+    data["abc_brands"] = {"cols": cols, "rows": [[round(r[c], digits[c]) if c in digits else r[c] for c in cols]
+                                                 for r in brands]}
 
     # --- RFM (снимок) ---
     data["rfm_segments"] = query({"measures": ["rfm.buyers", "rfm.revenue_share", "rfm.avg_recency_days",
                                                "rfm.avg_frequency", "rfm.avg_monetary", "rfm.monetary"],
                                   "dimensions": ["rfm.segment"], "order": {"rfm.monetary": "desc"}})
     data["rfm_grid"] = query({"measures": ["rfm.buyers", "rfm.avg_monetary"],
-                              "dimensions": ["rfm.r_score", "rfm.f_score"]})
+                              "dimensions": ["rfm.r_score", "rfm.f_score"],
+                              "order": {"rfm.r_score": "asc", "rfm.f_score": "asc"}})
+
+    # --- History: тренды — последние 12 помесячных снимков (как Last year на дашборде), матрицы — последний снимок ---
+    last = d0.replace(year=d0.year + 1)                           # снимок на первое число месяца последнего заказа
+    # снимки — первые числа месяцев, поэтому (d0, last] — ровно 12 снимков
+    snapshots = {"dimension": "abc_xyz_history.snapshot_date", "granularity": "month",
+                 "dateRange": [(d0 + dt.timedelta(days=1)).isoformat(), last.isoformat()]}
+    data["abc_history"] = query({"measures": ["abc_xyz_history.revenue_share", "abc_xyz_history.changed_brands"],
+                                 "dimensions": ["abc_xyz_history.abc_xyz_class"], "timeDimensions": [snapshots],
+                                 "order": {"abc_xyz_history.snapshot_date": "asc", "abc_xyz_history.abc_xyz_class": "asc"}})
+    data["rfm_history"] = query({"measures": ["rfm_history.buyers_share", "rfm_history.moved_buyers"],
+                                 "dimensions": ["rfm_history.segment"],
+                                 "timeDimensions": [{**snapshots, "dimension": "rfm_history.snapshot_date"}],
+                                 "order": {"rfm_history.snapshot_date": "asc", "rfm_history.segment": "asc"}})
+    data["abc_transitions"] = query({"measures": ["abc_xyz_history.brands"],
+                                     "dimensions": ["abc_xyz_history.prev_abc_xyz_class", "abc_xyz_history.abc_xyz_class"],
+                                     "filters": [{"member": "abc_xyz_history.snapshot", "operator": "equals",
+                                                  "values": [last.isoformat()]}],
+                                     "order": {"abc_xyz_history.prev_abc_xyz_class": "asc",
+                                               "abc_xyz_history.abc_xyz_class": "asc"}})
+    data["rfm_transitions"] = query({"measures": ["rfm_history.buyers"],
+                                     "dimensions": ["rfm_history.prev_segment", "rfm_history.segment"],
+                                     "filters": [{"member": "rfm_history.snapshot", "operator": "equals",
+                                                  "values": [last.isoformat()]}],
+                                     "order": {"rfm_history.prev_segment": "asc", "rfm_history.segment": "asc"}})
+    data["meta"]["history_snapshot"] = last.isoformat()
 
     DOCS.mkdir(exist_ok=True)
     js = "// Сгенерировано scripts/build_demo.py — не править руками.\nwindow.DEMO = " + \

@@ -7,10 +7,10 @@
   2. CDC: заказы последних LIFECYCLE_DAYS дней «живут» — Processing → Shipped → Complete (→ Returned).
      Если статус на дату среза поменялся, в raw дописывается НОВАЯ ВЕРСИЯ строки заказа и его позиций.
      Версия = raw._loaded_at; silver (ReplacingMergeTree(_version)) оставляет последнюю.
-  3. dbt build — свежие данные во всех слоях (bronze/silver обновляются MV сразу при вставке в raw).
+  bronze/silver обновляются MV сразу при вставке в raw; gold и cube — следующим `dbt build` (refresh.sh).
 
-  --reset --apply: raw очищается, заливается исходник из data/*.csv, все модели пересоздаются
-                   (dbt build --full-refresh), затем шаги 1–3 — история от конца исходника до вчера.
+  --reset --apply: raw очищается, модели пересоздаются пустыми (dbt build --full-refresh),
+                   заливается исходник из data/*.csv, затем шаги 1–2 — история от конца исходника до вчера.
 
 Логика данных (не противоречит сама себе):
   * жизненный цикл заказа берётся из «шаблона» — реального заказа исходника за TEMPLATE_YEAR:
@@ -33,9 +33,9 @@
 
 Примеры:
   python3 scripts/fresh_data.py                    # dry-run: что будет сделано
-  python3 scripts/fresh_data.py --apply            # догенерировать до вчера + CDC + dbt build
+  python3 scripts/fresh_data.py --apply            # догенерировать до вчера + CDC
   python3 scripts/fresh_data.py --reset --apply    # всё с нуля: raw из CSV + история до вчера
-  python3 scripts/fresh_data.py --db raw_test --apply --no-dbt   # тест на копии raw
+  python3 scripts/fresh_data.py --db raw_test --apply   # тест на копии raw (dbt не запускается)
 """
 import argparse
 import bisect
@@ -76,6 +76,7 @@ COLS = {
                     "delivered_at", "returned_at", "sale_price"],
 }
 KEY = {"users": "id", "orders": "order_id", "order_items": "id"}
+DICTIONARIES = ("silver.ecommerce__dict_distribution_centers", "silver.ecommerce__dict_country_city")
 
 
 # =============================================================================
@@ -202,7 +203,10 @@ class Source:
 
         # уровень объёма: последние ANCHOR_DAYS полных дней исходника, без сезонности
         a0 = self.end_day - dt.timedelta(days=ANCHOR_DAYS)
-        in_anchor = lambda s: a0 <= ts(s).date() < self.end_day
+
+        def in_anchor(s):
+            return a0 <= ts(s).date() < self.end_day
+
         self.anchor_day = a0 + dt.timedelta(days=ANCHOR_DAYS // 2)
         self.orders_per_day = sum(1 for o in orders if in_anchor(o["created_at"])) / ANCHOR_DAYS \
             / SEASONALITY[self.anchor_day.month]
@@ -240,6 +244,12 @@ def state_at(created, final, delays, snapshot):
     else:
         status = "Processing"
     return status, ev
+
+
+def random_times(rng, day, n):
+    """n случайных моментов внутри дня, по возрастанию."""
+    start = dt.datetime.combine(day, dt.time(), UTC)
+    return sorted(start + dt.timedelta(seconds=int(rng.uniform(0, 86400))) for _ in range(n))
 
 
 # =============================================================================
@@ -284,12 +294,10 @@ def generate_days(ch, src, day_from, day_to, snapshot):
     day = day_from
     while day <= day_to:
         rng = random.Random(f"day:{day}")
-        start = dt.datetime.combine(day, dt.time(), UTC)
-        rand_times = lambda n: sorted(start + dt.timedelta(seconds=int(rng.uniform(0, 86400))) for _ in range(n))
 
         # пользователи дня
         n_users = max(0, round(src.expected(day, src.users_per_day, USERS_GROWTH, False) * rng.gauss(1, NOISE)))
-        for created in rand_times(n_users):
+        for created in random_times(rng, day, n_users):
             t = src.user_templates[rng.randrange(len(src.user_templates))]
             u = {c: t[c] for c in COLS["users"]}
             u.update(id=next_user, age=int(t["age"]), created_at=fmt(created),
@@ -301,7 +309,7 @@ def generate_days(ch, src, day_from, day_to, snapshot):
 
         # заказы дня
         n_orders = max(0, round(src.expected(day, src.orders_per_day, ORDERS_GROWTH, True) * rng.gauss(1, NOISE)))
-        for created in rand_times(n_orders):
+        for created in random_times(rng, day, n_orders):
             t, final, delays = src.plan(next_order)
             lag = t["lag"] if t["lag"] <= NEWCOMER_MAX_LAG else None
             user_id = pick_buyer(rng, t["gender"], created, lag)
@@ -325,14 +333,21 @@ def generate_days(ch, src, day_from, day_to, snapshot):
 # =============================================================================
 # CDC: новые версии строк для заказов, у которых сменился статус
 # =============================================================================
+def latest_state(row):
+    """Последняя версия строки в raw: статус и даты событий (пустые — None)."""
+    return {"status": row["status"],
+            **{k: (row[k] if row[k] and not row[k].startswith("\\N") else None) for k in EVENTS}}
+
+
 def cdc_updates(ch, src, snapshot):
     since = fmt(snapshot - dt.timedelta(days=LIFECYCLE_DAYS))
-    latest = lambda c: f"toString(argMax({c}, _loaded_at)) AS {c}"
+    recent = f"order_id > {src.max_order_id} AND created_at >= '{since}'"      # заказы в окне жизненного цикла
+    latest = ", ".join(f"toString(argMax({c}, _loaded_at)) AS {c}" for c in ("status", *EVENTS))
     orders = ch.rows(f"""
         SELECT order_id, any(user_id) AS user_id, any(num_of_item) AS num_of_item, toString(any(created_at)) AS created_at,
-               argMax(status, _loaded_at) AS status, {latest('shipped_at')}, {latest('delivered_at')}, {latest('returned_at')}
+               {latest}
         FROM __DB__.ecommerce__orders
-        WHERE order_id > {src.max_order_id} AND created_at >= '{since}'
+        WHERE {recent}
         GROUP BY order_id
         SETTINGS prefer_column_name_to_alias = 1   -- в WHERE — колонки, не одноимённые алиасы-агрегаты""")
     if not orders:
@@ -344,8 +359,7 @@ def cdc_updates(ch, src, snapshot):
         status, ev = state_at(ts(o["created_at"]), final, delays, snapshot)
         exp = {"status": status, **{k: fmt(v) for k, v in ev.items()}}
         expected[int(o["order_id"])] = exp
-        cur = {"status": o["status"], **{k: (o[k] if o[k] and not o[k].startswith("\\N") else None) for k in EVENTS}}
-        if cur != exp:
+        if latest_state(o) != exp:
             order_rows.append({**{c: o.get(c) for c in COLS["orders"]}, **exp,
                                "order_id": int(o["order_id"]), "user_id": int(o["user_id"]),
                                "num_of_item": int(o["num_of_item"]), "created_at": fmt(ts(o["created_at"]))})
@@ -354,18 +368,16 @@ def cdc_updates(ch, src, snapshot):
     items = ch.rows(f"""
         SELECT id, any(order_id) AS order_id, any(user_id) AS user_id, any(product_id) AS product_id,
                toString(any(created_at)) AS created_at, any(sale_price) AS sale_price,
-               argMax(status, _loaded_at) AS status, {latest('shipped_at')}, {latest('delivered_at')}, {latest('returned_at')}
+               {latest}
         FROM __DB__.ecommerce__order_items
-        WHERE order_id IN (SELECT order_id FROM __DB__.ecommerce__orders
-                           WHERE order_id > {src.max_order_id} AND created_at >= '{since}')
+        WHERE order_id IN (SELECT order_id FROM __DB__.ecommerce__orders WHERE {recent})
         GROUP BY id
         SETTINGS prefer_column_name_to_alias = 1""")
     for it in items:
         exp = expected.get(int(it["order_id"]))
         if exp is None:
             continue
-        cur = {"status": it["status"], **{k: (it[k] if it[k] and not it[k].startswith("\\N") else None) for k in EVENTS}}
-        if cur != exp:
+        if latest_state(it) != exp:
             item_rows.append({"id": int(it["id"]), "order_id": int(it["order_id"]), "user_id": int(it["user_id"]),
                               "product_id": int(it["product_id"]), "created_at": fmt(ts(it["created_at"])),
                               "sale_price": it["sale_price"], **exp})
@@ -384,9 +396,6 @@ def load_source_sql():
             yield m.group(1), stmt.strip().replace("raw.", "__DB__.", 1)
 
 
-DICTIONARIES = ("silver.ecommerce__dict_distribution_centers", "silver.ecommerce__dict_country_city")
-
-
 def dbt(*args):
     cmd = ["docker", "compose", "run", "--rm", "dbt", *args]
     print(f"\n$ {' '.join(cmd)}", flush=True)
@@ -394,12 +403,12 @@ def dbt(*args):
         raise SystemExit("dbt завершился с ошибкой — смотрите лог выше")
 
 
-def reset(ch, run_dbt):
+def reset(ch, rebuild_models):
     tables = ("users", "orders", "order_items", "products", "distribution_centers")
     print("1. очистка raw")
     for t in tables:
         ch.execute(f"TRUNCATE TABLE __DB__.ecommerce__{t}")
-    if run_dbt:
+    if rebuild_models:
         print("2. модели с нуля на пустом raw (bronze/silver — новые таблицы и MV)")
         # seed country_city не трогаем: статичный справочник, а пересоздать его ClickHouse не даст —
         # от таблицы зависит словарь silver.ecommerce__dict_country_city (HAVE_DEPENDENT_OBJECTS)
@@ -428,14 +437,12 @@ def check(ch):
 
 
 def main():
-    ap = argparse.ArgumentParser(description="Свежие данные в raw: новые дни + CDC статусов + dbt build")
+    ap = argparse.ArgumentParser(description="Свежие данные в raw: новые дни + CDC статусов")
     ap.add_argument("--apply", action="store_true", help="выполнить (по умолчанию — dry-run)")
     ap.add_argument("--reset", action="store_true", help="очистить raw, залить исходник, пересоздать модели")
     ap.add_argument("--to", help="последний день, YYYY-MM-DD (по умолч. — вчера; не позже вчера)")
     ap.add_argument("--db", default="raw", help="база ecommerce__* (тест — копия raw)")
-    ap.add_argument("--no-dbt", action="store_true", help="не запускать dbt build")
     args = ap.parse_args()
-    run_dbt = not args.no_dbt and args.db == "raw"
 
     ch = ClickHouse(read_env(), args.db)
     print("исходник data/*.csv …", flush=True)
@@ -454,7 +461,7 @@ def main():
             print(f"dry-run --reset: raw ({args.db}) будет очищена, исходник перезалит, "
                   f"история сгенерирована {src.end_day + dt.timedelta(days=1)} … {day_to}")
             return
-        reset(ch, run_dbt)
+        reset(ch, rebuild_models=args.db == "raw")   # тестовая копия raw моделей не касается
 
     # 1. новые дни (последний сгенерированный — заново: анти-джойн докладывает недостающее)
     last = last_generated_day(ch, src)
@@ -481,10 +488,6 @@ def main():
     ch.insert("orders", orders_v)
     ch.insert("order_items", items_v)
     check(ch)
-
-    # 3. все слои
-    if run_dbt:
-        dbt("build")
 
 
 if __name__ == "__main__":

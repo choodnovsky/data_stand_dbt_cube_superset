@@ -13,6 +13,4 @@ sed \
   -e "s|^CUBE_API_SECRET=$|CUBE_API_SECRET=$(openssl rand -hex 32)|" \
   -e "s|^CUBE_SQL_PASSWORD=$|CUBE_SQL_PASSWORD=$(gen)|" \
   .env.example > .env
-
-grep -qxF '.env' .gitignore 2>/dev/null || echo '.env' >> .gitignore
-echo "Готово: .env создан, добавлен в .gitignore"
+echo "Готово: .env создан (в git не идёт — см. .gitignore)"

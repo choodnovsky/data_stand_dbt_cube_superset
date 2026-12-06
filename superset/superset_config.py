@@ -1,5 +1,6 @@
 # Дополнения к стандартному конфигу Superset.
 # SECRET_KEY берётся из переменной окружения SUPERSET_SECRET_KEY (см. docker-compose.yaml).
+from superset.config import THEME_DEFAULT as _BASE_THEME
 
 FEATURE_FLAGS = {
     # открывает экспериментальные чарты, в т.ч. Big Number with Time Period Comparison (pop_kpi)
@@ -9,7 +10,6 @@ FEATURE_FLAGS = {
 # --- Фирменный стиль ---------------------------------------------------------
 # Тема Superset 6.x — токены Ant Design поверх стандартной темы.
 # Фон и акцент взяты с логотипа: тёмный графит + золотой градиент.
-from superset.config import THEME_DEFAULT as _BASE_THEME
 
 APP_NAME = "VC Analytics"
 LOGO_TOOLTIP = "VC Analytics"
