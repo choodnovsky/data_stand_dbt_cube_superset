@@ -1,0 +1,15 @@
+{
+  "name": "superset-plugin-bcg-matrix",
+  "version": "1.0.0",
+  "private": true,
+  "description": "BCG matrix — динамический плагин Superset на ECharts",
+  "scripts": {
+    "build": "esbuild src/index.js --bundle --minify --format=esm --target=es2020 --outfile=dist/bcg-matrix.js"
+  },
+  "dependencies": {
+    "echarts": "5.6.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10"
+  }
+}

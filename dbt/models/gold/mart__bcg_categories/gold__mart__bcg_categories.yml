@@ -1,0 +1,70 @@
+version: 2
+
+models:
+  - name: gold__mart__bcg_categories
+    description: >
+      Золотой слой. Матрица BCG по категориям: 1 строка = 1 категория отдела.
+      Текущий год — 12 полных календарных месяцев перед месяцем снимка, прошлый — 12 месяцев перед ним.
+      Продажа = позиция не в статусе Cancelled / Returned. Пересчитывается целиком при каждом dbt build.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ['department', 'category']
+
+    columns:
+      # --- Окно снимка ---
+      - name: snapshot_date
+        description: Дата снимка = день последнего заказа в данных.
+        data_tests:
+          - not_default
+      - name: window_start
+        description: Первый день текущего года (начало месяца, 12 месяцев назад от месяца снимка).
+      - name: window_end
+        description: Последний день текущего года (конец месяца перед месяцем снимка).
+
+      # --- Категория ---
+      - name: department
+        description: Отдел (Men / Women).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Men', 'Women']
+      - name: category
+        description: Категория товара. Ключ витрины — вместе с отделом.
+        data_tests:
+          - not_default
+
+      # --- Метрики ---
+      - name: net_revenue
+        description: Net-выручка категории за текущий год.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+      - name: net_revenue_prev
+        description: Net-выручка категории за прошлый год (больше нуля — иначе категории нет в витрине).
+      - name: revenue_growth
+        description: Рост выручки год к году = net_revenue / net_revenue_prev − 1.
+      - name: revenue_share
+        description: Доля категории в net-выручке магазина за текущий год.
+      - name: relative_share
+        description: Относительная доля = выручка категории / выручка лидера её отдела (у лидера = 1).
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+      - name: store_growth
+        description: Рост выручки магазина в целом — порог высокого роста. Одинаков во всех строках.
+
+      # --- Квадрант ---
+      - name: bcg_quadrant
+        description: >
+          Star — доля ≥ 0.5 и рост ≥ роста магазина; Cash cow — доля ≥ 0.5, рост ниже;
+          Question mark — доля < 0.5, рост ≥ роста магазина; Dog — доля < 0.5, рост ниже.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Star', 'Cash cow', 'Question mark', 'Dog']
+
+      - name: _loaded_at
+        description: Дата и время расчёта витрины.

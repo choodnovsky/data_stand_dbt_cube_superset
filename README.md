@@ -18,9 +18,9 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | raw | ClickHouse MergeTree | данные как есть, append-only журнал версий |
 | bronze | dbt `materialized_view` | типы, технические колонки, версия строки `_version` |
 | silver | dbt MV → `ReplacingMergeTree(_version)` | очистка, обогащение словарями, последняя версия строки |
-| gold | dbt incremental / table | широкий факт продаж, снимки ABC-XYZ (бренды) и RFM (покупатели) и их помесячная история |
+| gold | dbt incremental / table | широкий факт продаж, снимки ABC-XYZ (бренды) и RFM (покупатели) и их помесячная история, матрица BCG (категории) |
 | cube | dbt table / view | звезда для семантического слоя: `fct_order_items`, `dim_users`, `dim_products` |
-| семантика | Cube | меры, связи, views `sales` / `cohorts` / `abc_xyz` / `rfm` / `abc_xyz_history` / `rfm_history`, rollup в Cube Store |
+| семантика | Cube | меры, связи, views `sales` / `cohorts` / `abc_xyz` / `rfm` / `abc_xyz_history` / `rfm_history` / `bcg`, rollup в Cube Store |
 | BI | Superset | датасеты на views Cube через SQL API, дашборд `Sales report` |
 
 Дашборд, метрики и когорты описаны в [BI_README.md](BI_README.md).
@@ -46,12 +46,13 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | `scripts/fresh_data.py` | «живой» источник: первичная загрузка CSV, история и новые дни до вчера, CDC статусов |
 | `scripts/load_raw_from_csv.sql` | заливка CSV в raw: вручную или из `fresh_data.py --reset` (скрипт выполняет те же INSERT) |
 | `dbt/` | dbt-проект: модели bronze / silver / gold / cube, seeds, макросы бизнес-правил, тесты, Dockerfile |
-| `cube/model/cubes/` | кубы `order_items`, `users`, `products`, `abc_xyz_brands`, `rfm_users`, `abc_xyz_brands_history`, `rfm_users_history`: меры, измерения, связи, rollup |
-| `cube/model/views/` | views `sales`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history` — то, что видит Superset |
+| `cube/model/cubes/` | кубы `order_items`, `users`, `products`, `abc_xyz_brands`, `rfm_users`, `abc_xyz_brands_history`, `rfm_users_history`, `bcg_categories`: меры, измерения, связи, rollup |
+| `cube/model/views/` | views `sales`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history`, `bcg` — то, что видит Superset |
 | `cube/.env.example` | шаблон подключения Cube к ClickHouse |
-| `superset/Dockerfile` | официальный образ + драйверы, конфиг и логотип |
+| `superset/Dockerfile` | официальный образ + драйверы, конфиг, логотип и собранный плагин BCG Matrix |
 | `superset/assets/vc-logo.svg` | логотип для темы Superset (вектор) |
-| `superset/superset_config.py` | конфиг Superset: фича-флаги (`CHART_PLUGINS_EXPERIMENTAL` для KPI с сравнением периодов) и фирменная тема |
+| `superset/superset_config.py` | конфиг Superset: фича-флаги (`CHART_PLUGINS_EXPERIMENTAL` для KPI с сравнением периодов, `DYNAMIC_PLUGINS` для своих чартов), список динамических плагинов для фронта, фирменная тема |
+| `superset/plugins/bcg-matrix/` | свой чарт Superset на ECharts — матрица BCG с квадрантами (динамический плагин) |
 | `checks/` | независимый SQL для сверки когорт с Cube |
 | `scripts/build_demo.py` | выгрузка данных дашборда из Cube в статическое демо `docs/` |
 | `docs/` | статическое демо дашборда для GitHub Pages: `index.html` (ECharts), `data.js` (сгенерирован) |
@@ -162,10 +163,13 @@ set -a && . ./.env && set +a && docker compose exec superset superset fab create
 docker compose exec superset superset init
 ```
 
+Свой чарт BCG Matrix собирается вместе с образом; чтобы фронт его подгрузил, плагин регистрируется в метабазе
+(см. «Свой чарт: динамический плагин ECharts» → «Подключение»).
+
 Подключение (Settings → Database Connections → PostgreSQL):
 `postgresql://<CUBE_SQL_USER>:<CUBE_SQL_PASSWORD>@cube:15432/cube`.
 Хост `cube` — имя сервиса в docker-сети. Датасеты: `public.sales`, `public.cohorts`, `public.abc_xyz`, `public.rfm`, `public.abc_xyz_history`,
-`public.rfm_history`; метрики — `MEASURE(<мера>)`,
+`public.rfm_history`, `public.bcg`; метрики — `MEASURE(<мера>)`,
 состав и подписи приводятся к Cube синхронизацией (см. «Superset ↔ Cube»).
 
 Сам дашборд хранится в метабазе Superset (volume `superset_home`) и в репозиторий пока не выгружен:
@@ -270,7 +274,7 @@ python3 scripts/fresh_data.py --db raw_test --apply   # прогон на коп
 | Период | 2019-01-06 … 2026-12-05 |
 | Заказы / позиции / пользователи | 948 378 / 1 374 829 / 374 993 |
 | Revenue (gross) по годам | 2024: 21.6 млн · 2025: 24.9 млн · 2026: 25.8 млн |
-| `dbt build` | 19 моделей, 110 тестов, 1 seed |
+| `dbt build` | 20 моделей, 117 тестов, 1 seed |
 
 ---
 
@@ -342,7 +346,7 @@ dictGetOrDefault('silver.ecommerce__dict_country_city', 'city', country, 'unknow
 ## Gold
 
 ```
-silver.* (FINAL) ──LEFT JOIN──▶ gold.fct__sales_detail (1 строка = 1 позиция) ──▶ витрины ABC-XYZ и RFM
+silver.* (FINAL) ──LEFT JOIN──▶ gold.fct__sales_detail (1 строка = 1 позиция) ──▶ витрины ABC-XYZ, RFM и BCG
 ```
 
 ```sql
@@ -407,6 +411,24 @@ gold.fct__sales_detail (FINAL) ──▶ gold.mart__abc_xyz_brands_history (бр
   для классов, баллов, сегментов и переходов, `relationships` покупателя с silver, `min_value` для выручки,
   CV, давности и частоты.
 
+### Матрица BCG
+
+```
+gold.fct__sales_detail (FINAL) ──▶ gold.mart__bcg_categories (1 строка = 1 категория отдела)
+```
+
+- Единица — категория внутри отдела: Men и Women — разные «рынки», а Swim, Jeans и ещё 8 категорий есть в обоих.
+  Ключ — `(department, category)`, тест `unique_combination`.
+- Текущий год — 12 полных календарных месяцев перед месяцем снимка (то же окно, что у ABC-XYZ), прошлый —
+  12 месяцев перед ним. Обе суммы — один проход по факту: `sumIf` по границе окна.
+- Относительная доля — выручка категории / выручка лидера её отдела (`max() OVER (PARTITION BY department)`),
+  у лидера = 1. Рост — выручка текущего года к прошлому.
+- Порог роста — рост магазина в целом (`store_growth`, одинаков во всех строках), а не классические 10%:
+  на этих данных растут все категории, от 8 до 21% в год. Порог доли — 0,5. Квадрант — макрос `bcg_quadrant`.
+- Категория без продаж в прошлом году (рост не определён) в матрицу не попадает.
+- В Cube рост группы — мера `type: number` из сумм (`{net_revenue} / {net_revenue_prev} − 1`), а не среднее
+  ростов категорий: без фильтров она даёт ровно `store_growth`.
+
 ## Cube (схема для семантического слоя)
 
 | Модель | Тип | Что это |
@@ -432,7 +454,7 @@ gold.fct__sales_detail (FINAL) ──▶ gold.mart__abc_xyz_brands_history (бр
 
 # Тесты
 
-`dbt build`: 110 тестов. Один `WARN` — аномалия исходника `not_before` (см. выше), остальные `PASS`.
+`dbt build`: 117 тестов. Один `WARN` — аномалия исходника `not_before` (см. выше), остальные `PASS`.
 
 | Тест | Где | Замечание для ClickHouse |
 |---|---|---|
@@ -468,6 +490,7 @@ gold.fct__sales_detail (FINAL) ──▶ gold.mart__abc_xyz_brands_history (бр
 | `quintile_score(value, q, higher_is_better)` | балл 1…5 по границам квинтилей; для давности шкала обратная |
 | `rfm_segment(r, f)` | карта RFM-сегментов по R × F |
 | `monthly_snapshots()` | даты помесячных снимков истории |
+| `bcg_quadrant(share, growth, store_growth)` | квадрант BCG: доля ≥ 0,5 и рост ≥ роста магазина |
 
 Бизнес-правила живут в одном файле `dbt/macros/business_rules.sql`: текущие снимки и история считаются по одним
 формулам, и порог меняется в одном месте. Параметры окон — переменные проекта в `dbt_project.yml`:
@@ -502,9 +525,9 @@ Cube cubes/:   order_items ──many_to_one──▶ users
                     └──────many_to_one──▶ products
                users ──one_to_many──▶ order_items      (корень когорт)
                rfm_users, rfm_users_history ──many_to_one──▶ users   (атрибуты покупателя для фильтров)
-               abc_xyz_brands, abc_xyz_brands_history               (без связей)
+               abc_xyz_brands, abc_xyz_brands_history, bcg_categories   (без связей)
 Cube views/:   sales (корень order_items) · cohorts (корень users)
-               abc_xyz · rfm · abc_xyz_history · rfm_history
+               abc_xyz · rfm · abc_xyz_history · rfm_history · bcg
 Superset:      датасеты только на views
 ```
 
@@ -626,7 +649,7 @@ curl -s -G http://localhost:4000/cubejs-api/v1/load \
 # Superset ↔ Cube
 
 - Подключение как PostgreSQL к Cube SQL API: `postgresql://<CUBE_SQL_USER>:<CUBE_SQL_PASSWORD>@cube:15432/cube`.
-- Датасеты только на views: `sales`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history`. Метрика датасета — ссылка на меру: `MEASURE(net_revenue)`.
+- Датасеты только на views: `sales`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history`, `bcg`. Метрика датасета — ссылка на меру: `MEASURE(net_revenue)`.
 - Цепочка: Superset (SQL Postgres) → Cube SQL API → запрос к кубу → rollup в Cube Store или SQL в ClickHouse.
 - `Time grain` Superset превращается в `DATE_TRUNC` и уходит в Cube как гранулярность.
 
@@ -673,6 +696,128 @@ ORM работает в обход валидации UI и зависит от 
 4. `verbose_name` метрик и колонок ← `shortTitle` из `/cubejs-api/v1/meta`.
 
 `metric_name` после попадания в чарты не переименовывается (`verbose_name` — можно); поле `currency` у метрик пустое.
+
+---
+
+# Свой чарт: динамический плагин ECharts
+
+Встроенные чарты Superset рисуются на ECharts, но опций ECharts целиком не отдают: у Bubble нет линий и областей,
+а поле *ECharts Options* есть только у time-series чартов и принимает литералы без функций — порог, посчитанный
+из данных, туда не передать. Поэтому матрица BCG — свой чарт: **динамический плагин**, который Superset подгружает
+без пересборки своего фронта (флаг `DYNAMIC_PLUGINS`).
+
+```
+superset/plugins/bcg-matrix/src/index.js ──esbuild (стадия node в Dockerfile)──▶ /static/assets/plugins/bcg-matrix.js
+                                                                                        │
+таблица dynamic_plugin (key = bcg_matrix, bundle_url) ──/dynamic-plugins/api/read──▶ фронт: import(bundle_url)
+                                                                                        │
+                                               плагин регистрирует тип чарта bcg_matrix ◀┘
+```
+
+## Как устроен
+
+| Часть | Что делает |
+|---|---|
+| `buildQuery` | запрос к датасету: разрезы `entity`, `series`, метрики `x`, `y`, `size`, `y_threshold` |
+| `transformProps` | строки ответа → `option` ECharts: серия на квадрант, области квадрантов (`markArea`), линии порогов (`markLine`), подписи |
+| компонент | React-обёртка: `echarts.init` на div, `setOption` при новых данных, `resize` при смене размера плитки |
+| `controlPanel` | панель Explore: стандартные контролы (`entity`, `series`, `size`, `adhoc_filters`, `row_limit`, `color_scheme`) и свои (порог доли, лог-шкала, ориентация, форматы) |
+| `metadata` | имя, описание и миниатюра в списке типов чартов |
+
+- **Общие модули.** Перед загрузкой плагина Superset кладёт в `window['__superset__/<имя>']` свои `react`,
+  `react-dom`, `lodash`, `@superset-ui/core`, `@superset-ui/chart-controls`. Плагин берёт их оттуда, а не из npm:
+  иначе в странице было бы два React и два реестра чартов, и зарегистрированный тип никто бы не увидел.
+  Функции перевода `t` в `@superset-ui/core` 6.1 нет — подписи в плагине обычными строками.
+- **ECharts — свой**, модульным импортом (`echarts/core` + scatter, grid, legend, tooltip, markArea, markLine,
+  canvas): 500 КБ вместо полного бандла.
+- **Порог роста — метрика датасета** (`store_growth`), порог доли — настройка чарта. После обновления данных
+  линия роста сдвигается сама.
+- **Лог-шкала** — линейная ось по `log2(доли)` с подписями `2^v`: деления 1 / 0.5 / 0.25…, а области квадрантов
+  строятся в тех же координатах. Классическая ориентация BCG — высокая доля слева (`inverse`).
+- Цвета серий — `CategoricalColorNamespace`, поэтому действуют `label_colors` дашборда (Star, Cash cow, …);
+  цвет текста и линий — из темы Superset (`theme.colorText`).
+
+## Сборка
+
+Плагин собирается на отдельной стадии `superset/Dockerfile`; в итоговый образ попадает один JS-файл, node — нет:
+
+```dockerfile
+FROM node:22-slim AS plugins
+WORKDIR /build
+COPY plugins/bcg-matrix/package.json plugins/bcg-matrix/package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY plugins/bcg-matrix/src ./src
+RUN npm run build                       # esbuild src/index.js --bundle --minify --format=esm
+
+FROM apache/superset:6.1.0
+...
+COPY --from=plugins /build/dist/bcg-matrix.js /app/superset/static/assets/plugins/bcg-matrix.js
+```
+
+В репозитории — `package.json`, `package-lock.json` и исходник; `node_modules/` и `dist/` в `.gitignore`.
+Пересборка после правки исходника — `docker compose up -d --build superset`.
+
+## Подключение
+
+1. Флаг в `superset_config.py`: `FEATURE_FLAGS["DYNAMIC_PLUGINS"] = True`.
+2. Список плагинов для фронта. Фронт читает его с `/dynamic-plugins/api/read`; в Superset 6.1 бэкенд этот адрес
+   не отдаёт (`/dynamic-plugins` — `ModelView` Flask-AppBuilder, у которого в FAB 4 нет `/api/read`), поэтому
+   `superset_config.py` подключает его штатным механизмом `BLUEPRINTS`: эндпоинт читает таблицу `dynamic_plugin`
+   и отвечает `{"result": [{"key", "bundle_url", …}]}`.
+3. Регистрация плагина — строка в `dynamic_plugin`. Статику Superset браузер кэширует на год, поэтому в адрес
+   добавляется хеш содержимого файла: новая сборка — новый адрес.
+
+```bash
+docker compose exec superset python -c "
+import hashlib
+from superset.app import create_app
+app = create_app()
+with app.app_context():
+    from superset import db
+    from superset.models.dynamic_plugins import DynamicPlugin
+    url = '/static/assets/plugins/bcg-matrix.js'
+    v = hashlib.md5(open('/app/superset' + url, 'rb').read()).hexdigest()[:10]
+    p = db.session.query(DynamicPlugin).filter_by(key='bcg_matrix').one_or_none() or DynamicPlugin(key='bcg_matrix')
+    p.name, p.bundle_url = 'BCG Matrix', f'{url}?v={v}'
+    db.session.add(p)
+    db.session.commit()
+"
+```
+
+Регистрация повторяется после каждой пересборки плагина (обновляется хеш). Тип **BCG Matrix** появляется
+в списке чартов Explore, у чартов в метабазе — `viz_type = 'bcg_matrix'`.
+
+## Как добавить чарт из галереи ECharts
+
+Любой пример с <https://echarts.apache.org/examples/> — это объект `option`. Плагин превращает строки датасета
+в такой `option`, поэтому новый чарт делается по образцу `bcg-matrix`:
+
+1. **Выбрать пример** и открыть его код: какие у него `series[].type`, какие компоненты (`xAxis`, `visualMap`,
+   `markLine`, …) и в каком виде данные (`data: [[x, y], …]`, `[{name, value}, …]`, `links` …).
+2. **Скопировать плагин:** `superset/plugins/bcg-matrix` → `superset/plugins/<имя>`; в `package.json` — своё
+   `name` и имя файла в скрипте `build`, в `src/index.js` — свой `KEY` (это будущий `viz_type`) и `metadata.name`.
+3. **Модули ECharts:** в `echarts.use([...])` — типы и компоненты примера: `BarChart`, `SankeyChart`,
+   `HeatmapChart` из `echarts/charts`, `VisualMapComponent`, `DataZoomComponent` из `echarts/components` и т. д.
+   Если пример использует расширение вне `echarts` (например, `echarts-gl`), оно добавляется в `dependencies`.
+4. **Запрос (`buildQuery`):** разрезы примера — `columns`, числа — `metrics`. Имена берутся из формы
+   (`formData.groupby`, `formData.metrics`), а не пишутся в коде: так чарт работает с любым датасетом.
+5. **Данные → `option` (`transformProps`):** строки ответа — `queriesData[0].data`, ключи — имена колонок и метрик
+   (`getMetricLabel(metric)`). Код примера переносится сюда, а его статические массивы заменяются данными.
+   Подписи метрик — `datasource.verboseMap`, форматы — `getNumberFormatter`, цвета — `CategoricalColorNamespace`,
+   цвет текста — `theme.colorText` (тёмная тема).
+6. **Панель Explore (`controlPanel`):** стандартные контролы по имени (`'groupby'`, `'metrics'`,
+   `'adhoc_filters'`, `'row_limit'`, `'color_scheme'`) и свои — `{ name, config: { type: 'CheckboxControl', … } }`.
+   У контролов, меняющих только вид, `renderTrigger: true` — чарт перерисовывается без нового запроса.
+7. **Сборка:** на стадии `plugins` в `superset/Dockerfile` — ещё одна пара `COPY` / `RUN npm ci && npm run build`
+   для нового каталога и `COPY --from=plugins` файла в `/app/superset/static/assets/plugins/`.
+8. **Регистрация:** строка в `dynamic_plugin` с новыми `key` и `bundle_url` — тем же скриптом, что выше.
+9. `docker compose up -d --build superset`, затем Explore → новый тип в списке чартов.
+
+Правила, которые держат плагин рабочим:
+- React, `@superset-ui/core` и `@superset-ui/chart-controls` — только из `window['__superset__/…']`, свои копии
+  в бандл не класть.
+- `t()` из `@superset-ui/core` в Superset 6.1 нет — подписи строками.
+- Функции в `option` (`formatter`, `symbolSize`) — можно: `option` собирается в коде плагина, а не вводится в UI.
 
 ---
 

@@ -5,7 +5,29 @@ from superset.config import THEME_DEFAULT as _BASE_THEME
 FEATURE_FLAGS = {
     # открывает экспериментальные чарты, в т.ч. Big Number with Time Period Comparison (pop_kpi)
     "CHART_PLUGINS_EXPERIMENTAL": True,
+    # чарты-плагины, подгружаемые без пересборки фронта: BCG matrix (plugins/bcg-matrix)
+    "DYNAMIC_PLUGINS": True,
 }
+
+# --- Список динамических плагинов для фронта ---------------------------------
+# Фронт Superset 6.1 читает его с /dynamic-plugins/api/read, а бэкенд этот адрес не отдаёт: /dynamic-plugins —
+# ModelView Flask-AppBuilder, у которого в FAB 4 нет /api/read. Без ответа фронт не дорисовывает страницы.
+# Эндпоинт отдаётся штатным механизмом BLUEPRINTS; плагины — строки таблицы dynamic_plugin.
+from flask import Blueprint, jsonify
+
+dynamic_plugins_api = Blueprint("dynamic_plugins_api", __name__)
+
+
+@dynamic_plugins_api.route("/dynamic-plugins/api/read")
+def read_dynamic_plugins():
+    from superset import db
+    from superset.models.dynamic_plugins import DynamicPlugin
+
+    plugins = db.session.query(DynamicPlugin).order_by(DynamicPlugin.id).all()
+    return jsonify(result=[{"id": p.id, "name": p.name, "key": p.key, "bundle_url": p.bundle_url} for p in plugins])
+
+
+BLUEPRINTS = [dynamic_plugins_api]
 
 # --- Фирменный стиль ---------------------------------------------------------
 # Тема Superset 6.x — токены Ant Design поверх стандартной темы.

@@ -29,3 +29,7 @@ superset/backup/
 superset/build_dashboard.py
 .claude/
 __pycache__/
+
+# плагин Superset: зависимости и сборка — в Docker-стадии, в репозитории только исходник
+superset/plugins/*/node_modules/
+superset/plugins/*/dist/

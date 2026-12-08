@@ -1,0 +1,98 @@
+cubes:
+  - name: bcg_categories
+    sql_table: gold.mart__bcg_categories
+    public: false             # строительный блок; наружу смотрит view bcg
+    title: BCG Categories
+    description: >
+      Матрица BCG по категориям: 1 строка = 1 категория отдела.
+      Источник — dbt-модель gold__mart__bcg_categories (текущий год — 12 полных месяцев
+      перед месяцем снимка, прошлый — 12 месяцев перед ним). Квадранты считает dbt; Cube только агрегирует.
+
+    dimensions:
+      # Swim, Shorts и др. есть в обоих отделах — ключ составной
+      - name: category_key
+        sql: "concat(department, ' · ', category)"
+        type: string
+        primary_key: true
+        title: Category Key
+
+      # Имена department / category совпадают с колонками sales — native filters дашборда
+      # сопоставляют датасеты по имени колонки, поэтому фильтры Department / Category действуют и здесь.
+      - name: department
+        sql: department
+        type: string
+        title: Department
+
+      - name: category
+        sql: category
+        type: string
+        title: Category
+
+      - name: bcg_quadrant
+        sql: bcg_quadrant
+        type: string
+        title: BCG Quadrant
+        description: >
+          Star — доля ≥ 0.5 лидера отдела и рост ≥ роста магазина; Cash cow — доля ≥ 0.5, рост ниже;
+          Question mark — доля < 0.5, рост ≥ роста магазина; Dog — доля < 0.5, рост ниже.
+
+      - name: snapshot_date
+        sql: snapshot_date
+        type: time
+        title: Snapshot Date
+
+      - name: window_start
+        sql: window_start
+        type: time
+        title: Window Start
+
+      - name: window_end
+        sql: window_end
+        type: time
+        title: Window End
+
+    measures:
+      - name: categories
+        type: count
+        title: Categories
+
+      - name: net_revenue
+        sql: net_revenue
+        type: sum
+        format: currency
+        title: Revenue (net, 12m)
+
+      - name: net_revenue_prev
+        sql: net_revenue_prev
+        type: sum
+        format: currency
+        title: Revenue (net, prev 12m)
+
+      # рост группы — из сумм, а не среднее ростов категорий
+      - name: revenue_growth
+        sql: "{net_revenue} / nullIf({net_revenue_prev}, 0) - 1"
+        type: number
+        format: percent
+        title: Revenue Growth
+
+      # доля в выручке аддитивна: сумма долей группы = доля группы
+      - name: revenue_share
+        sql: revenue_share
+        type: sum
+        format: percent
+        title: Revenue Share
+
+      - name: relative_share
+        sql: relative_share
+        type: avg
+        title: Relative Share
+        description: >
+          Выручка категории / выручка лидера её отдела. В разрезе категории — её доля,
+          в разрезе квадранта — средняя доля категорий квадранта.
+
+      - name: store_growth
+        sql: store_growth
+        type: max
+        format: percent
+        title: Store Growth
+        description: Рост выручки магазина в целом — порог высокого роста (одинаков во всех строках).

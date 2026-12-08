@@ -70,3 +70,17 @@
         FROM {{ ref('gold__fct__sales_detail') }}
     ) AS m
 {%- endmacro %}
+
+
+{#
+    Квадрант матрицы BCG. Доля «высокая» — не меньше половины выручки лидера отдела,
+    рост «высокий» — не ниже роста магазина в целом.
+#}
+{% macro bcg_quadrant(relative_share, revenue_growth, store_growth) -%}
+    multiIf(
+        {{ relative_share }} >= 0.5 AND {{ revenue_growth }} >= {{ store_growth }},  'Star',
+        {{ relative_share }} >= 0.5,                                                  'Cash cow',
+        {{ revenue_growth }} >= {{ store_growth }},                                   'Question mark',
+                                                                                      'Dog'
+    )
+{%- endmacro %}
