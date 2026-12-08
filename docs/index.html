@@ -183,6 +183,21 @@ footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px
   <div class="grid"><div class="card w12"><h3>RFM segments</h3><div class="tbl" id="t_rfm"></div></div></div>
 </section>
 
+<section id="bcg">
+  <div class="grid"><div class="card w12 note">
+    <b>BCG matrix — snapshot.</b> Product categories of each department: <i>this year</i> = 12 full months before the
+    current month, <i>last year</i> = 12 months before that (sold = item not Cancelled / Returned).
+    <b>Relative share</b> — category revenue / revenue of the largest category in its department (leader = 1, log scale;
+    high share on the left, as in the classic matrix). <b>Growth</b> — revenue this year vs last year.
+    High share: ≥ 0.5; high growth: ≥ growth of the whole store (<span id="bcg_store"></span>). Dashed lines — the thresholds.
+  </div></div>
+  <div class="grid"><div class="card w12"><h3>BCG matrix: relative share vs revenue growth</h3>
+    <p class="hint">X — relative share (log), Y — revenue growth, size — net revenue, colour — quadrant</p>
+    <div class="chart xl" id="c_bcg"></div></div></div>
+  <div class="grid"><div class="card w12"><h3>BCG quadrants</h3><div class="tbl" id="t_bcg_q"></div></div></div>
+  <div class="grid"><div class="card w12"><h3>Categories: BCG quadrants</h3><div class="tbl" id="t_bcg"></div></div></div>
+</section>
+
 <section id="history">
   <div class="grid"><div class="card w12 note">
     <b>History — monthly snapshots.</b> ABC-XYZ and RFM recalculated on the 1st of every month by the same rules as the
@@ -243,6 +258,15 @@ footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px
     <tr><td>Cannot lose them</td><td>1–2</td><td>5</td></tr><tr><td>Hibernating</td><td>2</td><td>1–2</td></tr>
     <tr><td>Lost</td><td>1</td><td>1–2</td></tr></table>
   <p>R — quintiles of days since last purchase (recent → 5); F — orders 1, 2, 3, 4, 5+; M — quintiles of lifetime net revenue.</p>
+  <h4>BCG matrix (categories, snapshot)</h4>
+  <table><tr><th>Metric</th><th>Formula</th></tr>
+    <tr><td>This year / last year</td><td>12 full months before the month of the last order / 12 months before that</td></tr>
+    <tr><td>Revenue Growth</td><td>revenue this year / revenue last year − 1; for a group — from summed revenue</td></tr>
+    <tr><td>Relative Share</td><td>category revenue / revenue of the largest category in its department</td></tr>
+    <tr><td>Store Growth</td><td>revenue growth of the whole store — the threshold of high growth</td></tr></table>
+  <table><tr><th>Quadrant</th><th>Relative Share</th><th>Revenue Growth</th></tr>
+    <tr><td>Star</td><td>≥ 0.5</td><td>≥ Store Growth</td></tr><tr><td>Cash cow</td><td>≥ 0.5</td><td>&lt; Store Growth</td></tr>
+    <tr><td>Question mark</td><td>&lt; 0.5</td><td>≥ Store Growth</td></tr><tr><td>Dog</td><td>&lt; 0.5</td><td>&lt; Store Growth</td></tr></table>
 </div></div></section>
 
 </main>
@@ -629,9 +653,66 @@ function snapshots() {
   matrix('c_rfm_trans', D.rfm_transitions, 'prev_segment', 'segment', 'buyers', D.rfm_segments.map(r => r.segment), 140);
 }
 
+// ---------------- BCG ----------------
+// квадранты — как чарт BCG Matrix в Superset: высокая доля слева, ось X — log2(доли) с подписями 2^v
+const BCG_COL = {'Star': '#FCC700', 'Cash cow': '#5AC189', 'Question mark': '#1FA8C9', 'Dog': '#A8A8A8'};
+function bcg() {
+  const rows = D.bcg, store = rows[0].store_growth, shareThr = 0.5;
+  document.getElementById('bcg_store').textContent = pct(store);
+  const xs = rows.map(r => Math.log2(r.relative_share)).concat(Math.log2(shareThr));
+  const ys = rows.map(r => r.revenue_growth).concat(store);
+  const xMin = Math.floor(Math.min(...xs) - 0.2), xMax = Math.max(...xs) + 0.35;
+  const pad = (Math.max(...ys) - Math.min(...ys)) * 0.15, yMin = Math.min(...ys) - pad, yMax = Math.max(...ys) + pad;
+  const maxRev = Math.max(...rows.map(r => r.net_revenue)), xThr = Math.log2(shareThr);
+  const quads = [['Star', true, true], ['Question mark', false, true], ['Cash cow', true, false], ['Dog', false, false]];
+  const area = ([name, hs, hg]) => [
+    {name, xAxis: hs ? xThr : xMin, yAxis: hg ? store : yMin, itemStyle: {color: BCG_COL[name], opacity: 0.07},
+     label: {position: `inside${hg ? 'Top' : 'Bottom'}${hs ? 'Left' : 'Right'}`, color: BCG_COL[name], fontSize: 14, fontWeight: 600}},
+    {xAxis: hs ? xMax : xThr, yAxis: hg ? yMax : store}];
+  draw('c_bcg', {
+    legend: {...BASE.legend, data: Object.keys(BCG_COL)},
+    tooltip: {...BASE.tooltip, formatter: p => p.seriesName === 'thresholds' ? '' : `<b>${p.data[3]}</b> — ${p.seriesName}<br>
+      relative share ${dec(p.data[4])}<br>growth ${pct(p.data[1])}<br>net revenue ${smart(p.data[2])}`},
+    grid: {left: 20, right: 24, top: 34, bottom: 30, containLabel: true},
+    xAxis: axis({type: 'value', min: xMin, max: xMax, interval: 1, inverse: true,
+      name: 'Relative share (category / department leader, log)', nameLocation: 'middle', nameGap: 28,
+      nameTextStyle: {color: MUTED}, axisLabel: {color: MUTED, formatter: v => dec(2 ** v), showMinLabel: false, showMaxLabel: false}}),
+    yAxis: axis({type: 'value', min: yMin, max: yMax, name: 'Revenue growth (12m vs prev 12m)', nameLocation: 'middle',
+      nameGap: 44, nameTextStyle: {color: MUTED}, axisLabel: {color: MUTED, formatter: v => pct(v, 0)}}),
+    series: Object.keys(BCG_COL).map(q => ({name: q, type: 'scatter', itemStyle: {color: BCG_COL[q], opacity: 0.75},
+      symbolSize: v => 6 + 34 * Math.sqrt(v[2] / maxRev),
+      label: {show: true, position: 'right', formatter: p => p.data[3], color: TEXT, fontSize: 10},
+      labelLayout: {hideOverlap: true}, emphasis: {focus: 'self', label: {show: true}},
+      data: rows.filter(r => r.bcg_quadrant === q).map(r =>
+        [Math.log2(r.relative_share), r.revenue_growth, r.net_revenue, `${r.department} · ${r.category}`, r.relative_share])}))
+      .concat({name: 'thresholds', type: 'scatter', data: [], silent: true,
+        markArea: {silent: true, data: quads.map(area)},
+        markLine: {silent: true, symbol: 'none', lineStyle: {type: 'dashed', color: MUTED, width: 1},
+          label: {color: MUTED, fontSize: 11},
+          data: [{xAxis: xThr, label: {formatter: dec(shareThr)}},
+                 {yAxis: store, label: {formatter: pct(store), position: 'insideStartTop'}}]}}),
+  });
+
+  // квадранты — из сумм по категориям: рост группы — отношение сумм, а не среднее ростов
+  const q = Object.keys(BCG_COL).map(name => {
+    const rs = rows.filter(r => r.bcg_quadrant === name), rev = sum(rs, r => r.net_revenue);
+    return {name, n: rs.length, share: sum(rs, r => r.revenue_share), rev,
+            growth: rev / sum(rs, r => r.net_revenue_prev) - 1, rel: sum(rs, r => r.relative_share) / rs.length};
+  });
+  const dot = n => `<span style="color:${BCG_COL[n]}">●</span> ${esc(n)}`;
+  table('t_bcg_q', [{t: 'Quadrant', k: 'name', l: 1, f: dot}, {t: 'Categories', k: 'n'},
+    {t: 'Revenue share', k: 'share', f: v => pct(v)}, {t: 'Growth', k: 'growth', f: v => pct(v)},
+    {t: 'Avg rel. share', k: 'rel', f: v => dec(v)}, {t: 'Revenue (net)', k: 'rev', f: smart}], q);
+  table('t_bcg', [{t: 'Department', k: 'department', l: 1}, {t: 'Category', k: 'category', l: 1},
+    {t: 'Quadrant', k: 'bcg_quadrant', l: 1, f: dot},
+    {t: 'Revenue (net, 12m)', k: 'net_revenue', f: int}, {t: 'Revenue (net, prev 12m)', k: 'net_revenue_prev', f: int},
+    {t: 'Growth', k: 'revenue_growth', f: v => pct(v), bg: v => shade(v, Math.max(...rows.map(r => r.revenue_growth)))},
+    {t: 'Relative share', k: 'relative_share', f: v => dec(v)}, {t: 'Revenue share', k: 'revenue_share', f: v => pct(v)}], rows);
+}
+
 // ---------------- вкладки ----------------
 const TABS = [['overview', 'Overview', overview], ['sales', 'Sales', sales], ['logistics', 'Logistics', logistics],
-  ['cohorts', 'Cohorts', cohorts], ['abc', 'ABC-XYZ', abc], ['rfm', 'RFM', rfm], ['history', 'History', snapshots],
+  ['cohorts', 'Cohorts', cohorts], ['abc', 'ABC-XYZ', abc], ['rfm', 'RFM', rfm], ['bcg', 'BCG', bcg], ['history', 'History', snapshots],
   ['formulas', 'Formulas description', null]];
 const done = {};
 function show(id) {

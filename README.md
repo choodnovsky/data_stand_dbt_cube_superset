@@ -188,7 +188,7 @@ python3 scripts/build_demo.py
 | Шаг | Что происходит |
 |---|---|
 | окно | берётся из витрины ABC-XYZ: 12 полных месяцев до месяца последнего заказа; KPI сравниваются с 12 месяцами перед окном, когорты — за 24 месяца; History — последние 12 помесячных снимков, матрицы переходов — последний снимок |
-| данные | запросы к Cube REST API (`/cubejs-api/v1/load`, JWT из `CUBE_API_SECRET`) к тем же views, что у Superset: `sales`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history` |
+| данные | запросы к Cube REST API (`/cubejs-api/v1/load`, JWT из `CUBE_API_SECRET`) к тем же views, что у Superset: `sales`, `cohorts`, `abc_xyz`, `rfm`, `bcg`, `abc_xyz_history`, `rfm_history` |
 | `docs/data.js` | результат одним объектом `window.DEMO` (~250 КБ); 2,6 тыс. брендов ABC-XYZ — колонками, а не объектами, чтобы файл был компактным |
 | `docs/index.html` | страница без сборки: ECharts из CDN с проверкой целостности (SRI), тема и шрифт как в Superset; вкладка рисуется при первом открытии, адрес вкладки — в `#hash` (`…/#rfm`) |
 | `docs/.nojekyll` | GitHub Pages отдаёт файлы как есть, без обработки Jekyll |

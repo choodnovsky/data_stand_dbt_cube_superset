@@ -165,6 +165,12 @@ def main():
                               "dimensions": ["rfm.r_score", "rfm.f_score"],
                               "order": {"rfm.r_score": "asc", "rfm.f_score": "asc"}})
 
+    # --- BCG (снимок): 36 категорий целиком, квадранты — в браузере суммами по категориям ---
+    data["bcg"] = query({"measures": ["bcg.net_revenue", "bcg.net_revenue_prev", "bcg.revenue_growth",
+                                      "bcg.relative_share", "bcg.revenue_share", "bcg.store_growth"],
+                         "dimensions": ["bcg.department", "bcg.category", "bcg.bcg_quadrant"],
+                         "order": {"bcg.net_revenue": "desc", "bcg.department": "asc", "bcg.category": "asc"}})
+
     # --- History: тренды — последние 12 помесячных снимков (как Last year на дашборде), матрицы — последний снимок ---
     last = d0.replace(year=d0.year + 1)                           # снимок на первое число месяца последнего заказа
     # снимки — первые числа месяцев, поэтому (d0, last] — ровно 12 снимков
