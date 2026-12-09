@@ -1,0 +1,111 @@
+cubes:
+  - name: pareto_points
+    sql_table: gold.mart__pareto
+    public: false             # строительный блок; наружу смотрит view pareto
+    title: Pareto Points
+    description: >
+      Кривая Парето по net-выручке за 12 полных месяцев перед месяцем снимка:
+      1 строка = точка «топ-N% брендов / товаров / покупателей → их доля в выручке», N = 0…100.
+      Источник — dbt-модель gold__mart__pareto; Cube только отдаёт точки и итоги.
+
+    dimensions:
+      - name: point_key
+        sql: "concat(entity, ' · ', toString(top_pct))"
+        type: string
+        primary_key: true
+        title: Point Key
+
+      - name: entity
+        sql: entity
+        type: string
+        title: Entity
+        description: Что ранжируем — Brands, Products или Buyers.
+
+      - name: top_pct
+        sql: top_pct
+        type: number
+        title: Top N%
+        description: Топ-N% объектов по убыванию выручки, N = 0…100.
+
+      - name: snapshot_date
+        sql: snapshot_date
+        type: time
+        title: Snapshot Date
+
+      - name: window_start
+        sql: window_start
+        type: time
+        title: Window Start
+
+      - name: window_end
+        sql: window_end
+        type: time
+        title: Window End
+
+    measures:
+      # в точке (entity, top_pct) одна строка — max отдаёт её значение
+      - name: revenue_share
+        sql: revenue_share
+        type: max
+        format: percent
+        title: Revenue Share
+        description: Доля выручки, которую дают топ-N% объектов.
+
+      # по линии на объект — график строится без группировки
+      - name: brands_share
+        sql: revenue_share
+        type: max
+        format: percent
+        title: Brands
+        filters:
+          - sql: "{CUBE}.entity = 'Brands'"
+
+      - name: products_share
+        sql: revenue_share
+        type: max
+        format: percent
+        title: Products
+        filters:
+          - sql: "{CUBE}.entity = 'Products'"
+
+      - name: buyers_share
+        sql: revenue_share
+        type: max
+        format: percent
+        title: Buyers
+        filters:
+          - sql: "{CUBE}.entity = 'Buyers'"
+
+      # диагональ «выручка поровну»: топ-N% дают N% выручки
+      - name: equal_share
+        sql: "max({CUBE}.top_pct) / 100"
+        type: number
+        format: percent
+        title: Equal Distribution
+
+      # итоги по объекту — одинаковы во всех его строках
+      - name: entities
+        sql: entities
+        type: max
+        title: Entities
+        description: Сколько объектов с продажами в окне.
+
+      - name: share_for_80
+        sql: share_for_80
+        type: max
+        format: percent
+        title: Share for 80% Revenue
+        description: Какая доля объектов (самых крупных) даёт 80% выручки.
+
+      - name: top20_share
+        sql: top20_share
+        type: max
+        format: percent
+        title: Top 20% Revenue Share
+        description: Какую долю выручки дают топ-20% объектов.
+
+      - name: gini
+        sql: gini
+        type: max
+        title: Gini
+        description: Индекс Джини — 0, если выручка поровну у всех объектов, 1 — если вся у одного.

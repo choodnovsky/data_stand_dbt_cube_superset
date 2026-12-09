@@ -1,0 +1,96 @@
+cubes:
+  - name: second_purchases
+    sql_table: gold.mart__second_purchase
+    public: false             # строительный блок; наружу смотрит view second_purchase
+    title: Second Purchases
+    description: >
+      Время до второй покупки: 1 строка = 1 покупатель с днями от первой покупки до второй.
+      Источник — dbt-модель gold__mart__second_purchase (снимок на дату последнего заказа, вся история).
+      Дни и интервалы считает dbt; Cube агрегирует и подтягивает атрибуты пользователя.
+
+    joins:
+      - name: users
+        sql: "{CUBE}.user_id = {users.user_id}"
+        relationship: many_to_one      # одна строка → один пользователь
+
+    dimensions:
+      - name: user_id
+        sql: user_id
+        type: number
+        primary_key: true
+        public: true
+        title: User ID
+
+      - name: second_interval
+        sql: second_interval
+        type: string
+        title: Time to Second Purchase
+        description: Интервал от первой покупки до второй; номер в начале — порядок; 9 — второй ещё не было.
+
+      - name: days_to_second
+        sql: days_to_second
+        type: number
+        title: Days to Second Purchase
+
+      - name: days_since_first
+        sql: days_since_first
+        type: number
+        title: Days Since First Purchase
+
+      - name: first_order_at
+        sql: first_order_at
+        type: time
+        title: First Purchase
+
+      - name: second_order_at
+        sql: second_order_at
+        type: time
+        title: Second Purchase
+
+      - name: snapshot_date
+        sql: snapshot_date
+        type: time
+        title: Snapshot Date
+
+    measures:
+      - name: buyers
+        type: count
+        title: Buyers
+
+      - name: repeat_buyers
+        type: count
+        title: Repeat Buyers
+        description: Покупатели, сделавшие вторую покупку.
+        filters:
+          - sql: "{CUBE}.has_second = 1"
+
+      - name: repeat_rate
+        sql: "{repeat_buyers} / nullIf({buyers}, 0)"
+        type: number
+        format: percent
+        title: Repeat Rate
+        description: Доля покупателей, сделавших вторую покупку (за всё время, без правила зрелости).
+
+      - name: median_days
+        sql: "quantileExact(0.5)({CUBE}.days_to_second)"
+        type: number
+        title: Median Days to Second Purchase
+        description: Медиана дней до второй покупки среди вернувшихся.
+
+      - name: avg_days
+        sql: days_to_second
+        type: avg
+        title: Avg Days to Second Purchase
+        description: Среднее дней до второй покупки среди вернувшихся.
+
+      # Доля «вернулись за N дней» — только среди покупателей, у которых с первой покупки прошло ≥ N дней:
+      # иначе недавние покупатели, не успевшие вернуться, занижали бы долю (правило зрелости, как у когорт).
+      {%- for h in [30, 90, 180, 365] %}
+
+      - name: repeat_d{{ h }}
+        sql: "countIf({CUBE}.days_since_first >= {{ h }} AND {CUBE}.days_to_second <= {{ h }}) / nullIf(countIf({CUBE}.days_since_first >= {{ h }}), 0)"
+        type: number
+        format: percent
+        title: "Repeat within {{ h }} Days"
+        description: "Доля вернувшихся за {{ h }} дн. среди покупателей, у которых с первой покупки прошло >= {{ h }} дн."
+      {%- endfor %}

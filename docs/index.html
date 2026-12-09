@@ -11,7 +11,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"
         integrity="sha384-Mx5lkUEQPM1pOJCwFtUICyX45KNojXbkWdYhkKUKsbv391mavbfoAmONbzkgYPzR" crossorigin="anonymous"></script>
-<script src="data.js?v=15530a6378"></script>
+<script src="data.js?v=17dbc2bf84"></script>
 <style>
 /* Фирменная тема — те же цвета, что в Superset (superset/superset_config.py) */
 :root { color-scheme: dark;
@@ -43,8 +43,9 @@ section.on { display: block; }
 .card h3 { font-size: 14.5px; font-weight: 600; margin: 0 0 8px; }
 .card p.hint { margin: -4px 0 8px; color: var(--muted); font-size: 12px; }
 .w2 { grid-column: span 2; } .w3 { grid-column: span 3; } .w6 { grid-column: span 6; }
+.w4 { grid-column: span 4; } .w5 { grid-column: span 5; } .w7 { grid-column: span 7; } .w8 { grid-column: span 8; }
 .w9 { grid-column: span 9; } .w12 { grid-column: span 12; }
-@media (max-width: 1100px) { .w2 { grid-column: span 4; } .w3, .w6, .w9 { grid-column: span 12; } }
+@media (max-width: 1100px) { .w2 { grid-column: span 4; } .w3, .w4, .w5, .w6, .w7, .w8, .w9 { grid-column: span 12; } }
 @media (max-width: 640px) { .w2 { grid-column: span 6; } main, header, nav { padding-left: 12px; padding-right: 12px; } }
 .chart { height: 340px; } .chart.s { height: 280px; } .chart.l { height: 440px; } .chart.xl { height: 620px; }
 .kpi .name { color: var(--muted); font-size: 12.5px; }
@@ -74,6 +75,7 @@ footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px
   <h1>Sales report</h1>
   <span class="sub" id="period"></span>
   <span class="right">static snapshot of the Superset dashboard ·
+    <a href="dbt/">dbt docs &amp; DAG</a> ·
     <a href="https://github.com/choodnovsky/data_stand_dbt_cube_superset">source on GitHub</a></span>
 </header>
 <nav id="tabs"></nav>
@@ -131,6 +133,18 @@ footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px
   </div>
   <div class="grid"><div class="card w12"><h3>Item status share over time</h3>
     <div class="chart" id="c_statusmonth"></div></div></div>
+  <div class="grid"><div class="card w12 note">
+    <b>Second purchase — snapshot, whole history.</b> Purchase = an order with at least one kept item; days between the
+    dates of the first and the second purchase (same day = 0). <b>Repeat within N days</b> counts only buyers whose first
+    purchase was at least N days ago — recent buyers have not had time to come back yet (the maturity rule of cohorts).
+    Two thirds of buyers come back, but slowly: the median is about 7 months, only ~1 in 5 returns within 90 days —
+    so the 90-day churn rule on <i>Cohorts</i> marks as lost many buyers who will still return.
+  </div></div>
+  <div class="grid" id="k_second"></div>
+  <div class="grid">
+    <div class="card w7"><h3>Buyers by time to second purchase</h3><div class="chart" id="c_second"></div></div>
+    <div class="card w5"><h3>Second purchase by traffic source</h3><div class="tbl" id="t_second"></div></div>
+  </div>
 </section>
 
 <section id="cohorts">
@@ -165,6 +179,15 @@ footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px
   <div class="grid"><div class="card w12"><h3>Brands: ABC-XYZ classes</h3>
     <input class="search" id="abc_search" placeholder="Search brand, class, category…">
     <div class="tbl" id="t_abc"></div></div></div>
+  <div class="grid">
+    <div class="card w8"><h3>Pareto curve: top N% → share of revenue (net, 12m)</h3>
+      <p class="hint">Largest first; the grey diagonal — revenue split equally. Click a row on the right to keep only its line</p>
+      <div class="chart l" id="c_pareto"></div></div>
+    <div class="card w4"><h3>Pareto: concentration of revenue</h3>
+      <p class="hint">Share for 80% — how many of the largest make 80% of revenue (for brands — class A);
+        Gini — 0 if all earn the same, 1 if one earns everything</p>
+      <div class="tbl" id="t_pareto"></div></div>
+  </div>
 </section>
 
 <section id="rfm">
@@ -242,6 +265,12 @@ footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px
     <tr><td>AOV</td><td>Revenue (net) / orders with at least one kept item</td></tr>
     <tr><td>Return Rate</td><td>Returned items / all items</td></tr>
     <tr><td>Avg Delivery Days</td><td>avg days from shipped_at to delivered_at, delivered items only</td></tr></table>
+  <h4>Second purchase (buyers, snapshot, whole history)</h4>
+  <table><tr><th>Metric</th><th>Formula</th></tr>
+    <tr><td>Days to Second Purchase</td><td>date of the 2nd purchase − date of the 1st (same day = 0); purchase = order with a kept item</td></tr>
+    <tr><td>Repeat Rate</td><td>buyers with a 2nd purchase / all buyers, all time</td></tr>
+    <tr><td>Median Days</td><td>median of Days to Second Purchase among buyers who came back</td></tr>
+    <tr><td>Repeat within N Days</td><td>buyers back within N days / buyers whose first purchase was ≥ N days ago</td></tr></table>
   <h4>Cohorts (day 0 = first purchase)</h4>
   <table><tr><th>Metric</th><th>Formula</th></tr>
     <tr><td>Cohort Size</td><td>buyers whose first purchase falls in the period</td></tr>
@@ -255,6 +284,12 @@ footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px
     <tr><td>ABC</td><td>brands sorted by net revenue; cumulative share ≤ 80% → A, ≤ 95% → B, rest → C</td></tr>
     <tr><td>Demand CV</td><td>std / mean of monthly units over 12 months (months without sales = 0)</td></tr>
     <tr><td>XYZ</td><td>CV ≤ 25% → X, ≤ 50% → Y, &gt; 50% → Z</td></tr></table>
+  <h4>Pareto (brands, products, buyers, snapshot)</h4>
+  <table><tr><th>Metric</th><th>Formula</th></tr>
+    <tr><td>Top N% → Revenue Share</td><td>objects sorted by net revenue of 12 months, largest first; revenue of the top N% / revenue of all</td></tr>
+    <tr><td>Share for 80% Revenue</td><td>smallest share of the largest objects that makes ≥ 80% of revenue</td></tr>
+    <tr><td>Top 20% Revenue Share</td><td>revenue share of the largest 20%</td></tr>
+    <tr><td>Gini</td><td>2 · Σ i · xᵢ / (n · Σ xᵢ) − (n + 1) / n, objects sorted ascending, i = 1…n</td></tr></table>
   <h4>RFM (buyers, snapshot)</h4>
   <table><tr><th>Segment</th><th>R</th><th>F</th></tr>
     <tr><td>Champions</td><td>5</td><td>4–5</td></tr><tr><td>Loyal</td><td>3–4</td><td>4–5</td></tr>
@@ -527,6 +562,28 @@ function logistics() {
     series: [...sm.ss].sort().map(s => ({name: s, type: 'line', stack: 's', areaStyle: {opacity: .75}, symbol: 'none',
       data: sm.xs.map(mm => (sm.val(mm, s) || 0) / tot[mm])})),
   });
+
+  // вторая покупка: KPI, гистограмма по интервалам (номер в подписи — порядок), каналы
+  const S = D.second;
+  document.getElementById('k_second').innerHTML = [
+    ['Repeat rate', pct(S.repeat_rate), 'bought again, all time'],
+    ['Median days to second purchase', int(S.median_days), 'among buyers who came back'],
+    ...[30, 90, 180, 365].map(h => [`Repeat within ${h} days`, pct(S['repeat_d' + h]), `of buyers with ${h}+ days since first`]),
+  ].map(([n, v, c]) => `<div class="card w2 kpi"><div class="name">${n}</div><div class="val">${v}</div><div class="cmp">${c}</div></div>`).join('');
+  const sh = D.second_hist;
+  draw('c_second', {
+    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: int},
+    xAxis: axis({type: 'category', data: sh.map(r => r.second_interval.slice(3)), splitLine: {show: false},
+      axisLabel: {color: MUTED, fontSize: 11, interval: 0, rotate: 30}}),
+    yAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}}),
+    series: [{name: 'Buyers', type: 'bar', data: sh.map(r => ({value: r.buyers,
+      itemStyle: {color: r.second_interval.startsWith('9') ? '#666666' : '#1FA8C9', borderRadius: [3, 3, 0, 0]}})),
+      label: {show: true, position: 'top', color: MUTED, formatter: p => smart(p.value)}}],
+  });
+  table('t_second', [{t: 'Traffic source', k: 'traffic_source', l: 1}, {t: 'Buyers', k: 'buyers', f: int},
+    {t: 'Repeat rate', k: 'repeat_rate', f: v => pct(v)}, {t: 'Median days', k: 'median_days', f: int},
+    {t: 'Within 90 d', k: 'repeat_d90', f: v => pct(v)}, {t: 'Within 365 d', k: 'repeat_d365', f: v => pct(v)}],
+    D.second_channels);
 }
 
 // ---------------- Cohorts ----------------
@@ -599,6 +656,36 @@ function abc() {
   inp.placeholder = `Search ${rows.length.toLocaleString('en-US')} brands — name, class (AX), category…`;
   inp.oninput = e => render(e.target.value);
   render('');
+
+  // кривая Парето: по линии на объект + диагональ; клик по строке итогов оставляет одну линию
+  const P = D.pareto, lines = [['Brands', 'brands_share', '#1FA8C9'], ['Products', 'products_share', '#5AC189'],
+    ['Buyers', 'buyers_share', '#FF7F44']];
+  const curve = only => draw('c_pareto', {
+    tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: v => pct(v), axisPointer: {type: 'line'},
+      formatter: ps => `Top ${ps[0].axisValue}%<br>` + ps.map(p => `${p.marker} ${p.seriesName}: <b>${pct(p.value[1])}</b>`).join('<br>')},
+    grid: {left: 20, right: 24, top: 34, bottom: 30, containLabel: true},
+    xAxis: axis({type: 'value', min: 0, max: 100, name: 'Top N% (largest first)', nameLocation: 'middle', nameGap: 28,
+      nameTextStyle: {color: MUTED}, axisLabel: {color: MUTED, formatter: v => v + '%'}}),
+    yAxis: axis({type: 'value', min: 0, max: 1, axisLabel: {color: MUTED, formatter: v => pct(v, 0)}}),
+    series: [...lines.filter(([n]) => !only || n === only).map(([n, k, c]) => ({name: n, type: 'line', symbol: 'none',
+      lineStyle: {color: c, width: 2.5}, itemStyle: {color: c}, data: P.map(r => [r.top_pct, r[k]])})),
+      {name: 'Equal distribution', type: 'line', symbol: 'none', lineStyle: {color: '#A8A8A8', type: 'dashed'},
+       itemStyle: {color: '#A8A8A8'}, data: [[0, 0], [100, 1]]}],
+  });
+  let only = null;
+  curve(null);
+  table('t_pareto', [{t: 'Entity', k: 'entity', l: 1}, {t: 'Objects', k: 'entities', f: int},
+    {t: 'Share for 80%', k: 'share_for_80', f: v => pct(v)}, {t: 'Top 20% share', k: 'top20_share', f: v => pct(v)},
+    {t: 'Gini', k: 'gini', f: v => dec(v)}], D.pareto_totals);
+  document.querySelectorAll('#t_pareto tbody tr').forEach((tr, i) => {
+    tr.style.cursor = 'pointer';
+    tr.onclick = () => {
+      const e = D.pareto_totals[i].entity;
+      only = only === e ? null : e;
+      document.querySelectorAll('#t_pareto tbody tr').forEach((t, j) => t.style.background = only && j === i ? 'rgba(212,173,120,.15)' : '');
+      curve(only);
+    };
+  });
 }
 
 // ---------------- RFM ----------------

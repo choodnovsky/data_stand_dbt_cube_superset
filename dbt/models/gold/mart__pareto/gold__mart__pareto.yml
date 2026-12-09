@@ -1,0 +1,56 @@
+version: 2
+
+models:
+  - name: gold__mart__pareto
+    description: >
+      Золотой слой. Кривая Парето по net-выручке за 12 полных календарных месяцев перед месяцем снимка:
+      1 строка = точка «топ-N% брендов / товаров / покупателей → их доля в выручке», N = 0…100.
+      Продажа = позиция не в статусе Cancelled / Returned. Пересчитывается целиком при каждом dbt build.
+    data_tests:
+      - unique_combination:
+          arguments:
+            columns: ['entity', 'top_pct']
+
+    columns:
+      # --- Окно снимка ---
+      - name: snapshot_date
+        description: Дата снимка = день последнего заказа в данных.
+        data_tests:
+          - not_default
+      - name: window_start
+        description: Первый день окна (начало месяца, 12 месяцев назад от месяца снимка).
+      - name: window_end
+        description: Последний день окна (конец месяца перед месяцем снимка).
+
+      # --- Точка кривой ---
+      - name: entity
+        description: Что ранжируем — Brands, Products или Buyers.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['Brands', 'Products', 'Buyers']
+      - name: top_pct
+        description: Топ-N% объектов по убыванию выручки, N = 0…100.
+      - name: revenue_share
+        description: Доля выручки, которую дают эти топ-N% (при N = 100 — ровно 1).
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+
+      # --- Итоги по объекту (одинаковы во всех его строках) ---
+      - name: entities
+        description: Сколько объектов с продажами в окне.
+      - name: share_for_80
+        description: Какая доля объектов (самых крупных) даёт 80% выручки.
+      - name: top20_share
+        description: Какую долю выручки дают топ-20% объектов.
+      - name: gini
+        description: Индекс Джини — 0, если выручка поровну у всех объектов, 1 — если вся у одного.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+
+      - name: _loaded_at
+        description: Дата и время расчёта витрины.

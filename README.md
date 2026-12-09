@@ -18,9 +18,9 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | raw | ClickHouse MergeTree | данные как есть, append-only журнал версий |
 | bronze | dbt `materialized_view` | типы, технические колонки, версия строки `_version` |
 | silver | dbt MV → `ReplacingMergeTree(_version)` | очистка, обогащение словарями, последняя версия строки |
-| gold | dbt incremental / table | широкий факт продаж, снимки ABC-XYZ (бренды) и RFM (покупатели) и их помесячная история, матрица BCG (категории) |
+| gold | dbt incremental / table | широкий факт продаж, снимки ABC-XYZ (бренды) и RFM (покупатели) и их помесячная история, матрица BCG (категории), кривая Парето, время до второй покупки |
 | cube | dbt table / view | звезда для семантического слоя: `fct_order_items`, `dim_users`, `dim_products` |
-| семантика | Cube | меры, связи, views `sales` / `cohorts` / `abc_xyz` / `rfm` / `abc_xyz_history` / `rfm_history` / `bcg`, rollup в Cube Store |
+| семантика | Cube | меры, связи, views `sales` / `cohorts` / `abc_xyz` / `rfm` / `abc_xyz_history` / `rfm_history` / `bcg` / `pareto` / `second_purchase`, rollup в Cube Store |
 | BI | Superset | датасеты на views Cube через SQL API, дашборд `Sales report` |
 
 Дашборд, метрики и когорты описаны в [BI_README.md](BI_README.md).
@@ -41,13 +41,13 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 |---|---|
 | `docker-compose.yaml` | сервисы ClickHouse, dbt (по требованию), Cube, Superset |
 | `.env.example`, `gen_env.sh` | шаблон секретов и генератор `.env` со случайными паролями |
-| `refresh.sh` | ежедневное обновление: новые дни и CDC в raw, затем `dbt build` |
+| `refresh.sh` | ежедневное обновление: новые дни и CDC в raw, `dbt build`, документация dbt для Pages |
 | `scripts/create_raw.sql` | DDL сырого слоя `raw` |
 | `scripts/fresh_data.py` | «живой» источник: первичная загрузка CSV, история и новые дни до вчера, CDC статусов |
 | `scripts/load_raw_from_csv.sql` | заливка CSV в raw: вручную или из `fresh_data.py --reset` (скрипт выполняет те же INSERT) |
 | `dbt/` | dbt-проект: модели bronze / silver / gold / cube, seeds, макросы бизнес-правил, тесты, Dockerfile |
-| `cube/model/cubes/` | кубы `order_items`, `users`, `products`, `abc_xyz_brands`, `rfm_users`, `abc_xyz_brands_history`, `rfm_users_history`, `bcg_categories`: меры, измерения, связи, rollup |
-| `cube/model/views/` | views `sales`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history`, `bcg` — то, что видит Superset |
+| `cube/model/cubes/` | кубы `order_items`, `users`, `products`, `abc_xyz_brands`, `rfm_users`, `abc_xyz_brands_history`, `rfm_users_history`, `bcg_categories`, `pareto_points`, `second_purchases`: меры, измерения, связи, rollup |
+| `cube/model/views/` | views `sales`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history`, `bcg`, `pareto`, `second_purchase` — то, что видит Superset |
 | `cube/.env.example` | шаблон подключения Cube к ClickHouse |
 | `superset/Dockerfile` | официальный образ + драйверы, конфиг, логотип и собранный плагин BCG Matrix |
 | `superset/assets/vc-logo.svg` | логотип для темы Superset (вектор) |
@@ -55,7 +55,7 @@ fresh_data.py ──INSERT──▶ raw ──MV──▶ bronze ──MV──�
 | `superset/plugins/bcg-matrix/` | свой чарт Superset на ECharts — матрица BCG с квадрантами (динамический плагин) |
 | `checks/` | независимый SQL для сверки когорт с Cube |
 | `scripts/build_demo.py` | выгрузка данных дашборда из Cube в статическое демо `docs/` |
-| `docs/` | статическое демо дашборда для GitHub Pages: `index.html` (ECharts), `data.js` (сгенерирован) |
+| `docs/` | статическое демо дашборда для GitHub Pages: `index.html` (ECharts), `data.js` (сгенерирован), `dbt/` — документация dbt с DAG |
 | `BI_README.md` | дашборд: датасеты, метрики, воронка выручки, когорты, фильтры, макет |
 
 ---
@@ -111,9 +111,10 @@ docker compose run --rm dbt build
 ./refresh.sh
 ```
 
-Скрипт выполняет две команды по очереди: `fresh_data.py --apply` дописывает в raw новые дни и смену
-статусов (bronze и silver обновляются MV в момент вставки), затем `docker compose run --rm dbt build` пересобирает
-gold и cube и прогоняет тесты. Cube замечает новые данные сам (`refresh_key` раз в минуту) и пересобирает rollup;
+Скрипт выполняет команды по очереди: `fresh_data.py --apply` дописывает в raw новые дни и смену
+статусов (bronze и silver обновляются MV в момент вставки), `docker compose run --rm dbt build` пересобирает
+gold и cube и прогоняет тесты, `dbt docs generate --static` обновляет документацию dbt и кладёт её
+в `docs/dbt/index.html` (см. «Статическое демо»). Cube замечает новые данные сам (`refresh_key` раз в минуту) и пересобирает rollup;
 в Superset после этого — ⋯ → Refresh dashboard.
 
 ### 4. Cube
@@ -169,7 +170,7 @@ docker compose exec superset superset init
 Подключение (Settings → Database Connections → PostgreSQL):
 `postgresql://<CUBE_SQL_USER>:<CUBE_SQL_PASSWORD>@cube:15432/cube`.
 Хост `cube` — имя сервиса в docker-сети. Датасеты: `public.sales`, `public.cohorts`, `public.abc_xyz`, `public.rfm`, `public.abc_xyz_history`,
-`public.rfm_history`, `public.bcg`; метрики — `MEASURE(<мера>)`,
+`public.rfm_history`, `public.bcg`, `public.pareto`, `public.second_purchase`; метрики — `MEASURE(<мера>)`,
 состав и подписи приводятся к Cube синхронизацией (см. «Superset ↔ Cube»).
 
 Сам дашборд хранится в метабазе Superset (volume `superset_home`) и в репозиторий пока не выгружен:
@@ -188,8 +189,8 @@ python3 scripts/build_demo.py
 | Шаг | Что происходит |
 |---|---|
 | окно | берётся из витрины ABC-XYZ: 12 полных месяцев до месяца последнего заказа; KPI сравниваются с 12 месяцами перед окном; временные ряды — по неделям, как зерно дашборда по умолчанию (Grain = Week), только полные недели пн–вс внутри окна; недельные когорты — за 24 месяца; History — последние 12 помесячных снимков, матрицы переходов — последний снимок |
-| данные | запросы к Cube REST API (`/cubejs-api/v1/load`, JWT из `CUBE_API_SECRET`) к тем же views, что у Superset: `sales`, `cohorts`, `abc_xyz`, `rfm`, `bcg`, `abc_xyz_history`, `rfm_history` |
-| `docs/data.js` | результат одним объектом `window.DEMO` (~560 КБ); 2,6 тыс. брендов ABC-XYZ и покупатели RFM (топ-200 каждого сегмента по выручке — клик по сегменту или ячейке R × F фильтрует список, как cross-filter на дашборде) — колонками, а не объектами, чтобы файл был компактным; `index.html` подключает его с хешем содержимого (`data.js?v=…`) — Pages кэширует файлы на 10 минут, и новая страница не возьмёт прошлые данные |
+| данные | запросы к Cube REST API (`/cubejs-api/v1/load`, JWT из `CUBE_API_SECRET`) к тем же views, что у Superset: `sales`, `cohorts`, `abc_xyz`, `rfm`, `bcg`, `pareto`, `second_purchase`, `abc_xyz_history`, `rfm_history` |
+| `docs/data.js` | результат одним объектом `window.DEMO` (~570 КБ); 2,6 тыс. брендов ABC-XYZ и покупатели RFM (топ-200 каждого сегмента по выручке — клик по сегменту или ячейке R × F фильтрует список, как cross-filter на дашборде) — колонками, а не объектами, чтобы файл был компактным; `index.html` подключает его с хешем содержимого (`data.js?v=…`) — Pages кэширует файлы на 10 минут, и новая страница не возьмёт прошлые данные |
 | `docs/index.html` | страница без сборки: ECharts из CDN с проверкой целостности (SRI), тема и шрифт как в Superset; вкладка рисуется при первом открытии, адрес вкладки — в `#hash` (`…/#rfm`) |
 | `docs/.nojekyll` | GitHub Pages отдаёт файлы как есть, без обработки Jekyll |
 
@@ -201,6 +202,21 @@ python3 scripts/build_demo.py
 Скрипт запускается через пару минут после `./refresh.sh`, когда Cube пересоберёт rollup: демо читает те же views,
 что и Superset, и до пересборки получило бы вчерашние цифры.
 Локальный просмотр: `python3 -m http.server 8765 --directory docs`.
+
+**Документация dbt и DAG** — <https://choodnovsky.github.io/data_stand_dbt_cube_superset/dbt/>, ссылка в шапке демо.
+Это штатный сайт `dbt docs`: описания моделей и колонок, тесты, скомпилированный SQL, граф зависимостей
+(кнопка внизу справа) — raw → bronze → silver → gold → cube.
+
+Обновляется в `./refresh.sh` после `dbt build` — последние две команды скрипта:
+
+```bash
+docker compose run --rm dbt docs generate --static
+cp dbt/target/static_index.html docs/dbt/index.html
+```
+
+`--static` собирает один HTML, в который уже встроены `manifest.json` и `catalog.json` (~3,3 МБ): обычный
+`dbt docs serve` подгружает их отдельными запросами, а статическому хостингу нужен один файл.
+`catalog.json` — типы колонок и размеры таблиц, поэтому генерация читает ClickHouse и запускается после `dbt build`.
 
 ---
 
@@ -274,7 +290,7 @@ python3 scripts/fresh_data.py --db raw_test --apply   # прогон на коп
 | Период | 2019-01-06 … 2026-12-05 |
 | Заказы / позиции / пользователи | 948 378 / 1 374 829 / 374 993 |
 | Revenue (gross) по годам | 2024: 21.6 млн · 2025: 24.9 млн · 2026: 25.8 млн |
-| `dbt build` | 20 моделей, 117 тестов, 1 seed |
+| `dbt build` | 22 модели, 130 тестов, 1 seed |
 
 ---
 
@@ -346,7 +362,7 @@ dictGetOrDefault('silver.ecommerce__dict_country_city', 'city', country, 'unknow
 ## Gold
 
 ```
-silver.* (FINAL) ──LEFT JOIN──▶ gold.fct__sales_detail (1 строка = 1 позиция) ──▶ витрины ABC-XYZ, RFM и BCG
+silver.* (FINAL) ──LEFT JOIN──▶ gold.fct__sales_detail (1 строка = 1 позиция) ──▶ витрины ABC-XYZ, RFM, BCG, Парето и второй покупки
 ```
 
 ```sql
@@ -429,6 +445,38 @@ gold.fct__sales_detail (FINAL) ──▶ gold.mart__bcg_categories (1 строк
 - В Cube рост группы — мера `type: number` из сумм (`{net_revenue} / {net_revenue_prev} − 1`), а не среднее
   ростов категорий: без фильтров она даёт ровно `store_growth`.
 
+### Кривая Парето
+
+```
+gold.fct__sales_detail (FINAL) ──▶ gold.mart__pareto (1 строка = объект × точка кривой 0…100%)
+```
+
+- Три объекта в одной витрине — бренды, товары, покупатели (`entity`); окно — те же 12 месяцев, что у ABC-XYZ и BCG.
+- Объекты сортируются по убыванию выручки (`row_number()` в окне), накопленная доля — `sum() OVER` с рамкой
+  `ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW`. Объект попадает в точку `ceil(rn / n × 100)`, у точки —
+  накопленная доля её последнего объекта: 101 точка на линию вместо 176 тыс. строк покупателей.
+- Итоги объекта одинаковы во всех его строках: `share_for_80` (доля объектов, дающих 80% выручки),
+  `top20_share` (доля выручки топ-20%), индекс Джини `2·Σ i·xᵢ / (n·Σ xᵢ) − (n + 1)/n` по возрастанию выручки.
+- Бренды: 16.4% дают 80% выручки, Джини 0.80; товары — 41.0% и 0.55; покупатели — 45.3% и 0.49.
+- В Cube у каждой линии своя мера с фильтром по объекту (`brands_share`, `products_share`, `buyers_share`):
+  у Superset линия = мера, и точка по оси X одна на все три объекта.
+
+### Время до второй покупки
+
+```
+gold.fct__sales_detail (FINAL) ──▶ gold.mart__second_purchase (1 строка = 1 покупатель)
+```
+
+- Покупка — заказ, где осталась хотя бы одна позиция (`is_sold`); первая и вторая — `arraySort(groupArray(…))`
+  по дате заказа. Дни — разница дат (`dateDiff('day', toDate(…), toDate(…))`), в тот же день = 0.
+- `days_since_first` — дней от первой покупки до снимка; `second_interval` — интервал для гистограммы,
+  номер в начале подписи задаёт порядок столбцов.
+- Повтор за N дней считается только среди покупателей, у которых с первой покупки прошло ≥ N дней (правило
+  матурити, как у когорт). Мера в Cube — `countIf(days_since_first >= N AND days_to_second <= N) / countIf(days_since_first >= N)`,
+  четыре горизонта 30 / 90 / 180 / 365 генерируются циклом Jinja в yml.
+- Вернулись 67.3% покупателей, медиана — 207 дней, за 90 дней — 19.3%: порог чёрна 90 дней на этих данных
+  слишком короткий.
+
 ## Cube (схема для семантического слоя)
 
 | Модель | Тип | Что это |
@@ -454,7 +502,7 @@ gold.fct__sales_detail (FINAL) ──▶ gold.mart__bcg_categories (1 строк
 
 # Тесты
 
-`dbt build`: 117 тестов. Один `WARN` — аномалия исходника `not_before` (см. выше), остальные `PASS`.
+`dbt build`: 130 тестов. Один `WARN` — аномалия исходника `not_before` (см. выше), остальные `PASS`.
 
 | Тест | Где | Замечание для ClickHouse |
 |---|---|---|
@@ -524,10 +572,10 @@ vars:
 Cube cubes/:   order_items ──many_to_one──▶ users
                     └──────many_to_one──▶ products
                users ──one_to_many──▶ order_items      (корень когорт)
-               rfm_users, rfm_users_history ──many_to_one──▶ users   (атрибуты покупателя для фильтров)
-               abc_xyz_brands, abc_xyz_brands_history, bcg_categories   (без связей)
+               rfm_users, rfm_users_history, second_purchases ──many_to_one──▶ users   (атрибуты покупателя для фильтров)
+               abc_xyz_brands, abc_xyz_brands_history, bcg_categories, pareto_points   (без связей)
 Cube views/:   sales (корень order_items) · cohorts (корень users)
-               abc_xyz · rfm · abc_xyz_history · rfm_history · bcg
+               abc_xyz · rfm · abc_xyz_history · rfm_history · bcg · pareto · second_purchase
 Superset:      датасеты только на views
 ```
 
@@ -649,7 +697,7 @@ curl -s -G http://localhost:4000/cubejs-api/v1/load \
 # Superset ↔ Cube
 
 - Подключение как PostgreSQL к Cube SQL API: `postgresql://<CUBE_SQL_USER>:<CUBE_SQL_PASSWORD>@cube:15432/cube`.
-- Датасеты только на views: `sales`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history`, `bcg`. Метрика датасета — ссылка на меру: `MEASURE(net_revenue)`.
+- Датасеты только на views: `sales`, `cohorts`, `abc_xyz`, `rfm`, `abc_xyz_history`, `rfm_history`, `bcg`, `pareto`, `second_purchase`. Метрика датасета — ссылка на меру: `MEASURE(net_revenue)`.
 - Цепочка: Superset (SQL Postgres) → Cube SQL API → запрос к кубу → rollup в Cube Store или SQL в ClickHouse.
 - `Time grain` Superset превращается в `DATE_TRUNC` и уходит в Cube как гранулярность.
 

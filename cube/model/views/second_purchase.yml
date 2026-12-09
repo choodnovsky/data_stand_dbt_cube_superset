@@ -1,0 +1,18 @@
+views:
+  - name: second_purchase
+    title: Second Purchase
+    description: >
+      Время до второй покупки для BI: 1 строка = 1 покупатель. Снимок на дату последнего заказа;
+      фильтр по дате на него не действует. Атрибуты пользователя — для фильтров дашборда
+      (имена совпадают с sales, cohorts и rfm).
+
+    cubes:
+      - join_path: second_purchases
+        includes: "*"
+
+      - join_path: second_purchases.users
+        includes:
+          - gender
+          - age_group
+          - country
+          - traffic_source

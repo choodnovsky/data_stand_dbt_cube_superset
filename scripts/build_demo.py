@@ -150,6 +150,16 @@ def main():
                                                     "dateRange": week}],
                                 "order": {"cohorts.cohort_date": "asc", "cohorts.traffic_source": "asc"}})
 
+    # --- Logistics: вторая покупка (снимок, вся история) ---
+    sp = ["buyers", "repeat_buyers", "repeat_rate", "median_days", "repeat_d30", "repeat_d90", "repeat_d180", "repeat_d365"]
+    data["second"] = query({"measures": [f"second_purchase.{m}" for m in sp]})[0]
+    data["second_hist"] = query({"measures": ["second_purchase.buyers"], "dimensions": ["second_purchase.second_interval"],
+                                 "order": {"second_purchase.second_interval": "asc"}})
+    data["second_channels"] = query({"measures": [f"second_purchase.{m}" for m in
+                                                  ("buyers", "repeat_rate", "median_days", "repeat_d90", "repeat_d365")],
+                                     "dimensions": ["second_purchase.traffic_source"],
+                                     "order": {"second_purchase.buyers": "desc", "second_purchase.traffic_source": "asc"}})
+
     # --- ABC-XYZ (снимок) ---
     data["abc_matrix"] = query({"measures": ["abc_xyz.brands", "abc_xyz.revenue_share"],
                                 "dimensions": ["abc_xyz.abc_class", "abc_xyz.xyz_class"],
@@ -163,6 +173,13 @@ def main():
                     "order": {"abc_xyz.net_revenue": "desc"}, "limit": 5000})
     data["abc_brands"] = {"cols": cols, "rows": [[round(r[c], digits[c]) if c in digits else r[c] for c in cols]
                                                  for r in brands]}
+
+    # кривая Парето: 101 точка на линию, итоги — по строке на объект
+    data["pareto"] = query({"measures": ["pareto.brands_share", "pareto.products_share", "pareto.buyers_share"],
+                            "dimensions": ["pareto.top_pct"], "order": {"pareto.top_pct": "asc"}})
+    data["pareto_totals"] = query({"measures": ["pareto.entities", "pareto.share_for_80", "pareto.top20_share",
+                                                "pareto.gini"],
+                                   "dimensions": ["pareto.entity"], "order": {"pareto.entities": "asc"}})
 
     # --- RFM (снимок) ---
     data["rfm_segments"] = query({"measures": ["rfm.buyers", "rfm.revenue_share", "rfm.avg_recency_days",

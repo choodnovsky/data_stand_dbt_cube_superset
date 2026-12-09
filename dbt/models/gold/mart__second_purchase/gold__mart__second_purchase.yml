@@ -1,0 +1,64 @@
+version: 2
+
+models:
+  - name: gold__mart__second_purchase
+    description: >
+      Золотой слой. Время до второй покупки: 1 строка = 1 покупатель с первой и второй покупкой
+      и днями между ними. Покупка = заказ хотя бы с одной позицией не в статусе Cancelled / Returned.
+      Снимок на дату последнего заказа, вся история. Пересчитывается целиком при каждом dbt build.
+
+    columns:
+      - name: snapshot_date
+        description: Дата снимка = день последнего заказа в данных.
+        data_tests:
+          - not_default
+      - name: user_id
+        description: Покупатель.
+        data_tests:
+          - unique
+          - not_null
+
+      # --- Покупки ---
+      - name: first_order_at
+        description: Время первой покупки.
+      - name: second_order_at
+        description: Время второй покупки; NULL — её ещё не было.
+        data_tests:
+          - not_before:
+              arguments:
+                other_column: first_order_at
+
+      # --- Дни ---
+      - name: days_to_second
+        description: Дней от первой покупки до второй (по датам, день первой = 0); NULL — второй не было.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+      - name: days_since_first
+        description: Дней от первой покупки до снимка — сколько было времени вернуться.
+        data_tests:
+          - min_value:
+              arguments:
+                min_value: 0
+      - name: has_second
+        description: 1 — вторая покупка была.
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: [0, 1]
+                quote: false
+
+      # --- Интервал ---
+      - name: second_interval
+        description: >
+          Интервал days_to_second для гистограммы; 9. No second purchase — второй покупки не было.
+          Номер в начале подписи — порядок интервалов (BI сортирует подписи по алфавиту).
+        data_tests:
+          - accepted_values:
+              arguments:
+                values: ['1. 0–7 days', '2. 8–30 days', '3. 31–60 days', '4. 61–90 days', '5. 91–180 days',
+                         '6. 181–365 days', '7. 1–2 years', '8. 2+ years', '9. No second purchase']
+
+      - name: _loaded_at
+        description: Дата и время расчёта витрины.
