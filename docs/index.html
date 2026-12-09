@@ -11,7 +11,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/echarts@5.5.1/dist/echarts.min.js"
         integrity="sha384-Mx5lkUEQPM1pOJCwFtUICyX45KNojXbkWdYhkKUKsbv391mavbfoAmONbzkgYPzR" crossorigin="anonymous"></script>
-<script src="data.js"></script>
+<script src="data.js?v=15530a6378"></script>
 <style>
 /* Фирменная тема — те же цвета, что в Superset (superset/superset_config.py) */
 :root { color-scheme: dark;
@@ -92,7 +92,8 @@ footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px
     Pipeline: ClickHouse → dbt (raw → bronze → silver → gold / cube) → Cube semantic layer → Superset.
     Every number is a Cube measure, so the same metric means the same thing everywhere.
     This page is a <b>static snapshot</b>: data exported from Cube by <code>scripts/build_demo.py</code>
-    and drawn with ECharts — 12 full months, KPIs compared with the same 12 months a year earlier.
+    and drawn with ECharts — 12 full months, KPIs compared with the same 12 months a year earlier;
+    time series by week (Monday–Sunday), as the dashboard's default grain.
     The live dashboard (filters, grain, cross-filters) runs in Superset; see the README.
   </div></div>
 </section>
@@ -114,8 +115,8 @@ footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px
     <div class="card w6"><h3>Categories: price vs margin</h3>
       <p class="hint">X — avg item price, Y — margin % (net), size — net revenue</p><div class="chart l" id="c_bubble"></div></div>
   </div>
-  <div class="grid"><div class="card w12"><h3>Revenue (net): category × month</h3>
-    <p class="hint">Colour is normalised within each row — the peak month of every category, whatever its size</p>
+  <div class="grid"><div class="card w12"><h3>Revenue (net): category × week</h3>
+    <p class="hint">Colour is normalised within each row — the peak week of every category, whatever its size</p>
     <div class="chart xl" id="c_heat"></div></div></div>
 </section>
 
@@ -134,7 +135,7 @@ footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px
 
 <section id="cohorts">
   <div class="grid">
-    <div class="card w6"><h3>ARPU by cohort</h3><p class="hint">Monthly cohorts by first purchase; cumulative net revenue per buyer</p>
+    <div class="card w6"><h3>ARPU by cohort</h3><p class="hint">Weekly cohorts by first purchase; cumulative net revenue per buyer</p>
       <div class="chart" id="c_arpu"></div></div>
     <div class="card w6"><h3>Churn rate by cohort</h3><p class="hint">No purchase for &gt; 90 days; the last three months are still forming</p>
       <div class="chart" id="c_churn"></div></div>
@@ -181,6 +182,11 @@ footer { color: var(--muted); font-size: 12px; text-align: center; padding: 20px
     <div class="card w6"><h3>Revenue per buyer: R score (rows) × F score (columns)</h3><div class="chart" id="c_rfm_m"></div></div>
   </div>
   <div class="grid"><div class="card w12"><h3>RFM segments</h3><div class="tbl" id="t_rfm"></div></div></div>
+  <div class="grid"><div class="card w12"><h3>Buyers: RFM segment members</h3>
+    <p class="hint">Top 200 buyers of every segment by revenue. Click a segment (treemap, bar) or an R × F cell to filter,
+      click it again to reset</p>
+    <input class="search" id="rfm_search"> <span class="hint" id="rfm_pick"></span>
+    <div class="tbl" id="t_rfm_buyers"></div></div></div>
 </section>
 
 <section id="bcg">
@@ -289,6 +295,7 @@ const pct = (v, d = 1) => v == null ? '' : (v * 100).toFixed(d) + '%';
 const int = v => v == null ? '' : Math.round(v).toLocaleString('en-US');
 const dec = (v, d = 2) => v == null ? '' : (+v).toLocaleString('en-US', {minimumFractionDigits: d, maximumFractionDigits: d});
 const mon = s => new Date(s + '-01T00:00:00').toLocaleString('en-US', {month: 'short', year: '2-digit'});
+const wk = s => new Date(s + 'T00:00:00').toLocaleString('en-GB', {day: '2-digit', month: 'short', year: '2-digit'});
 const uniq = a => [...new Set(a)];
 const sum = (a, f) => a.reduce((s, r) => s + (f(r) || 0), 0);
 const esc = v => String(v).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
@@ -377,7 +384,7 @@ function overview() {
   const tr = pivot(D.traffic, 'order_created_at', 'traffic_source', 'net_revenue');
   draw('c_traffic', {
     tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: smart},
-    xAxis: axis({type: 'category', boundaryGap: false, data: tr.xs.map(mon), splitLine: {show: false}}),
+    xAxis: axis({type: 'category', boundaryGap: false, data: tr.xs.map(wk), splitLine: {show: false}}),
     yAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}}),
     series: tr.ss.map(s => ({name: s, type: 'line', stack: 't', areaStyle: {opacity: .7}, symbol: 'none', smooth: .2,
       data: tr.xs.map(m => tr.val(m, s))})),
@@ -406,10 +413,10 @@ function overview() {
 
 // ---------------- Sales ----------------
 function sales() {
-  const m = D.monthly; let cum = 0;
+  const m = D.weekly; let cum = 0;
   draw('c_mix', {
     tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: smart},
-    xAxis: axis({type: 'category', data: m.map(r => mon(r.order_created_at)), splitLine: {show: false}}),
+    xAxis: axis({type: 'category', data: m.map(r => wk(r.order_created_at)), splitLine: {show: false}}),
     yAxis: [axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}}),
             axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}, splitLine: {show: false}})],
     series: [
@@ -471,12 +478,12 @@ function sales() {
         .map(r => [r.revenue / r.count, r.net_margin / r.net_revenue, r.net_revenue, r.category])})),
   });
 
-  const hm = uniq(D.category_month.map(r => r.order_created_at)).sort();
+  const hm = uniq(D.category_week.map(r => r.order_created_at)).sort();
   const hc = [...cats].sort((a, b) => a.net_revenue - b.net_revenue).map(r => r.category);
   const cells = [];
-  hc.forEach((c, yi) => { const rs = D.category_month.filter(r => r.category === c), mx = Math.max(...rs.map(r => r.net_revenue));
+  hc.forEach((c, yi) => { const rs = D.category_week.filter(r => r.category === c), mx = Math.max(...rs.map(r => r.net_revenue));
     hm.forEach((m, xi) => { const r = rs.find(q => q.order_created_at === m); if (r) cells.push([xi, yi, r.net_revenue / mx, r.net_revenue]); }); });
-  heat('c_heat', hm.map(mon), hc, cells, smart, {labels: false, left: 200});
+  heat('c_heat', hm.map(wk), hc, cells, smart, {labels: false, left: 200});
 }
 
 // ---------------- Logistics ----------------
@@ -485,10 +492,10 @@ function logistics() {
   document.getElementById('k_delivery').innerHTML = `<div class="name">Avg delivery days</div>
     <div class="val">${dec(k.cur.avg_delivery_days)}</div><div class="cmp">shipped → delivered, delivered items only</div>
     <div class="cmp">prev 12m ${dec(k.prev.avg_delivery_days)}</div>`;
-  const m = D.monthly;
+  const m = D.weekly;
   draw('c_delivery', {
     tooltip: {...BASE.tooltip, trigger: 'axis'},
-    xAxis: axis({type: 'category', data: m.map(r => mon(r.order_created_at)), splitLine: {show: false}}),
+    xAxis: axis({type: 'category', data: m.map(r => wk(r.order_created_at)), splitLine: {show: false}}),
     yAxis: [axis({type: 'value', scale: true, axisLabel: {color: MUTED, formatter: v => dec(v, 2)}}),
             axis({type: 'value', axisLabel: {color: MUTED, formatter: v => pct(v, 0)}, splitLine: {show: false}})],
     series: [
@@ -511,11 +518,11 @@ function logistics() {
   const rc = Object.values(byCat).map(r => ({...r, rate: r.ret / r.count})).sort((a, b) => b.rate - a.rate).slice(0, 15).reverse();
   hbar('c_retcat', rc, 'category', 'rate', {left: 190, fmt: v => pct(v), axisFmt: v => pct(v, 1), color: '#E04355', scale: true});
 
-  const sm = pivot(D.status_month, 'order_created_at', 'item_status', 'count');
+  const sm = pivot(D.status_week, 'order_created_at', 'item_status', 'count');
   const tot = Object.fromEntries(sm.xs.map(mm => [mm, sum(sm.ss, s => sm.val(mm, s))]));
   draw('c_statusmonth', {
     tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: v => pct(v)},
-    xAxis: axis({type: 'category', boundaryGap: false, data: sm.xs.map(mon), splitLine: {show: false}}),
+    xAxis: axis({type: 'category', boundaryGap: false, data: sm.xs.map(wk), splitLine: {show: false}}),
     yAxis: axis({type: 'value', max: 1, axisLabel: {color: MUTED, formatter: v => pct(v, 0)}}),
     series: [...sm.ss].sort().map(s => ({name: s, type: 'line', stack: 's', areaStyle: {opacity: .75}, symbol: 'none',
       data: sm.xs.map(mm => (sm.val(mm, s) || 0) / tot[mm])})),
@@ -527,30 +534,30 @@ function cohorts() {
   const c = D.cohorts, hz = D.horizons, lab = h => 'D' + String(h).padStart(3, '0');
   draw('c_arpu', {
     tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: v => v == null ? '—' : dec(v, 1)},
-    xAxis: axis({type: 'category', data: c.map(r => mon(r.cohort_date)), splitLine: {show: false}}),
+    xAxis: axis({type: 'category', data: c.map(r => wk(r.cohort_date)), splitLine: {show: false}}),
     yAxis: axis({type: 'value', axisLabel: {color: MUTED}}),
     series: [...hz].reverse().map(h => ({name: 'ARPU ' + lab(h), type: 'line', symbol: 'circle', symbolSize: 4,
       data: c.map(r => r['arpu_d' + h])})),
   });
   draw('c_churn', {
     tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: v => pct(v)},
-    xAxis: axis({type: 'category', data: c.map(r => mon(r.cohort_date)), splitLine: {show: false}}),
+    xAxis: axis({type: 'category', data: c.map(r => wk(r.cohort_date)), splitLine: {show: false}}),
     yAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: v => pct(v, 0)}}),
     series: [{name: 'Churn rate', type: 'bar', data: c.map(r => r.churn_rate), itemStyle: {color: '#A868B7', borderRadius: [3, 3, 0, 0]}}],
   });
   const nb = pivot(D.new_buyers, 'cohort_date', 'traffic_source', 'cohort_size');
   draw('c_newbuyers', {
     tooltip: {...BASE.tooltip, trigger: 'axis', valueFormatter: int},
-    xAxis: axis({type: 'category', data: nb.xs.map(mon), splitLine: {show: false}}),
+    xAxis: axis({type: 'category', data: nb.xs.map(wk), splitLine: {show: false}}),
     yAxis: axis({type: 'value', axisLabel: {color: MUTED, formatter: smart}}),
     series: nb.ss.map(s => ({name: s, type: 'bar', stack: 'n', data: nb.xs.map(m => nb.val(m, s))})),
   });
   const rmax = Math.max(...c.map(r => r['retention_window_d' + hz[hz.length - 1]] || 0));
   const amax = Math.max(...c.map(r => r['arpu_d' + hz[hz.length - 1]] || 0));
   const rows = [...c].reverse();
-  table('t_ret', [{t: 'Cohort', k: 'cohort_date', l: 1, f: mon}, {t: 'Size', k: 'cohort_size', f: int},
+  table('t_ret', [{t: 'Cohort', k: 'cohort_date', l: 1, f: wk}, {t: 'Size', k: 'cohort_size', f: int},
     ...hz.map(h => ({t: lab(h), k: 'retention_window_d' + h, f: v => pct(v), bg: v => shade(v, rmax)}))], rows);
-  table('t_arpu', [{t: 'Cohort', k: 'cohort_date', l: 1, f: mon}, {t: 'Size', k: 'cohort_size', f: int},
+  table('t_arpu', [{t: 'Cohort', k: 'cohort_date', l: 1, f: wk}, {t: 'Size', k: 'cohort_size', f: int},
     ...hz.map(h => ({t: lab(h), k: 'arpu_d' + h, f: v => v == null ? '' : dec(v, 1), bg: v => shade(v, amax)}))], rows);
 }
 
@@ -615,6 +622,33 @@ function rfm() {
     {t: 'Revenue share', k: 'revenue_share', f: v => pct(v), bg: v => shade(v, mx)},
     {t: 'Avg days since purchase', k: 'avg_recency_days', f: int}, {t: 'Avg orders', k: 'avg_frequency', f: v => dec(v)},
     {t: 'Avg revenue per buyer', k: 'avg_monetary', f: v => dec(v)}, {t: 'Revenue (net, lifetime)', k: 'monetary', f: int}], s);
+
+  // состав сегментов: фильтр — сегмент или ячейка R × F (повторный клик сбрасывает) плюс поиск
+  const B = D.rfm_buyers, rows = B.rows.map(r => Object.fromEntries(B.cols.map((c, i) => [c, r[i]])));
+  const cols = [{t: 'User ID', k: 'user_id', l: 1}, {t: 'Segment', k: 'segment', l: 1,
+      f: v => `<span style="color:${col[v]}">●</span> ${esc(v)}`}, {t: 'RFM cell', k: 'rfm_cell', l: 1},
+    {t: 'Country', k: 'country', l: 1}, {t: 'Traffic source', k: 'traffic_source', l: 1},
+    {t: 'Last purchase', k: 'last_order_at', l: 1}, {t: 'Days since purchase', k: 'recency_days', f: int},
+    {t: 'Orders', k: 'orders', f: int}, {t: 'Revenue (net, lifetime)', k: 'monetary', f: v => dec(v)}];
+  const inp = document.getElementById('rfm_search');
+  inp.placeholder = `Search ${rows.length.toLocaleString('en-US')} buyers — id, segment, country…`;
+  let pick = null;                                                 // {label, test}
+  const render = () => {
+    const q = inp.value.trim().toLowerCase();
+    const hit = rows.filter(r => (!pick || pick.test(r)) &&
+      (!q || [r.user_id, r.segment, r.rfm_cell, r.country, r.traffic_source].join(' ').toLowerCase().includes(q)));
+    document.getElementById('rfm_pick').textContent = pick ? `Filter: ${pick.label} — ${hit.length} buyers` : '';
+    table('t_rfm_buyers', cols, hit.slice(0, 200));
+  };
+  const toggle = (label, test) => { pick = pick && pick.label === label ? null : {label, test}; render(); };
+  const bySeg = p => toggle(p.name, r => r.segment === p.name);
+  charts.c_rfm_tree.off('click'); charts.c_rfm_tree.on('click', bySeg);
+  charts.c_rfm_share.off('click'); charts.c_rfm_share.on('click', bySeg);
+  ['c_rfm_n', 'c_rfm_m'].forEach(id => { charts[id].off('click'); charts[id].on('click', p => {
+    const f = p.value[0] + 1, rr = p.value[1] + 1;
+    toggle(`R ${rr} × F ${f}`, r => String(r.rfm_cell).startsWith(`${rr}${f}`)); }); });
+  inp.oninput = render;
+  render();
 }
 
 // ---------------- History ----------------

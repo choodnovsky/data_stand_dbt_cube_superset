@@ -9,7 +9,8 @@
 Нужны запущенный Cube (localhost:4000) и CUBE_API_SECRET в корневом .env. Только стандартная библиотека.
 Запускать через пару минут после dbt build — когда Cube пересоберёт rollup.
 Окно снимка — 12 полных месяцев до месяца последнего заказа (то же окно, что у ABC-XYZ);
-сравнение KPI — с теми же 12 месяцами годом раньше.
+сравнение KPI — с теми же 12 месяцами годом раньше. Временные ряды — по неделям (Grain = Week, как на дашборде),
+только полные недели пн–вс внутри окна.
 """
 import base64
 import datetime as dt
@@ -17,6 +18,7 @@ import hashlib
 import hmac
 import json
 import pathlib
+import re
 import shutil
 import time
 import urllib.parse
@@ -54,18 +56,19 @@ def num(v):
 
 
 def query(q):
-    """Запрос к Cube → строки с ключами без префикса view; помесячные даты — строкой 'YYYY-MM'."""
+    """Запрос к Cube → строки с ключами без префикса view; даты по месяцам — 'YYYY-MM', по неделям — 'YYYY-MM-DD'."""
     url = API + "?query=" + urllib.parse.quote(json.dumps(q))
     while True:
         resp = json.load(urllib.request.urlopen(urllib.request.Request(url, headers=AUTH), timeout=120))
         if resp.get("error") != "Continue wait":        # Cube ещё считает — спрашиваем снова
             break
         time.sleep(2)
-    months = [td["dimension"].split(".")[1] for td in q.get("timeDimensions", []) if td.get("granularity") == "month"]
+    cut = {td["dimension"].split(".")[1]: 7 if td["granularity"] == "month" else 10
+           for td in q.get("timeDimensions", []) if td.get("granularity")}
     out = []
     for r in resp["data"]:
-        r = {k.split(".")[1]: num(v) for k, v in r.items()}       # sales.order_created_at.month → order_created_at
-        out.append({**r, **{k: str(r[k])[:7] for k in months}})
+        r = {k.split(".")[1]: num(v) for k, v in r.items()}       # sales.order_created_at.week → order_created_at
+        out.append({**r, **{k: str(r[k])[:n] for k, n in cut.items()}})
     return out
 
 
@@ -93,31 +96,35 @@ def main():
     cur = [start, end]
     # те же 12 месяцев годом раньше; конец — день перед окном (а не end - год: 29 февраля в нём нет)
     prev = [d0.replace(year=d0.year - 1).isoformat(), (d0 - dt.timedelta(days=1)).isoformat()]
-    coh_start = prev[0]                                           # когорты — 24 месяца
+    # недели: полные пн–вс внутри окна; когорты — за 24 месяца
+    monday = lambda d: d + dt.timedelta(days=-d.weekday() % 7)               # первый понедельник с даты d
+    sunday = lambda d: d - dt.timedelta(days=(d.weekday() + 1) % 7)          # последнее воскресенье до даты d
+    week = [monday(d0).isoformat(), sunday(dt.date.fromisoformat(end)).isoformat()]
+    coh = [monday(dt.date.fromisoformat(prev[0])).isoformat(), week[1]]
     print("snapshot", snap, "window", cur, "previous", prev)
 
     kpi_m = ["revenue", "net_revenue", "net_margin_pct", "orders_count", "avg_check", "return_rate",
              "net_revenue_share", "avg_delivery_days"]
     data = {
-        "meta": {"snapshot": snap, "window": cur, "previous": prev,
+        "meta": {"snapshot": snap, "window": cur, "previous": prev, "weeks": week,
                  "generated": dt.datetime.now().strftime("%Y-%m-%d %H:%M")},
         "kpi": {"cur": sales(kpi_m, date_range=cur)[0], "prev": sales(kpi_m, date_range=prev)[0]},
     }
 
     # порядок строк задан везде явно: без него Cube отдаёт их как придётся, и data.js менялся бы без изменения данных
     # --- Overview ---
-    data["traffic"] = sales(["net_revenue"], ["traffic_source"], cur, "month",
+    data["traffic"] = sales(["net_revenue"], ["traffic_source"], week, "week",
                             order={"order_created_at": "asc", "traffic_source": "asc"})
     data["buyers"] = sales(["buyers"], ["gender", "age_group"], cur, order={"gender": "asc", "age_group": "asc"})
 
     # --- Sales ---
-    data["monthly"] = sales(["revenue", "net_revenue", "avg_delivery_days", "return_rate", "count"],
-                            date_range=cur, granularity="month")
+    data["weekly"] = sales(["revenue", "net_revenue", "avg_delivery_days", "return_rate", "count"],
+                           date_range=week, granularity="week")
     # аддитивные меры по отдел × категория: доли и средние считаются в браузере из сумм
     data["categories"] = sales(["count", "returned_count", "revenue", "net_revenue", "net_margin"],
                                ["department", "category"], cur, order={"department": "asc", "category": "asc"})
-    data["category_month"] = sales(["net_revenue"], ["category"], cur, "month",
-                                   order={"order_created_at": "asc", "category": "asc"})
+    data["category_week"] = sales(["net_revenue"], ["category"], week, "week",
+                                  order={"order_created_at": "asc", "category": "asc"})
     data["brands"] = sales(["orders_count", "revenue", "cancelled_revenue", "returned_revenue", "net_revenue",
                             "net_cost", "net_margin", "net_margin_pct"], ["brand"], cur,
                            order={"net_revenue": "desc"}, limit=20)
@@ -125,22 +132,22 @@ def main():
     data["status"] = sales(["count"], ["item_status"], cur, order={"item_status": "asc"})
 
     # --- Logistics ---
-    data["status_month"] = sales(["count"], ["item_status"], cur, "month",
-                                 order={"order_created_at": "asc", "item_status": "asc"})
+    data["status_week"] = sales(["count"], ["item_status"], week, "week",
+                                order={"order_created_at": "asc", "item_status": "asc"})
     data["dc"] = sales(["count", "avg_delivery_days", "returned_count", "return_rate", "net_revenue"],
                        ["distribution_center_name"], cur, order={"count": "desc"})
 
-    # --- Cohorts: месячные когорты за 24 месяца ---
+    # --- Cohorts: недельные когорты за 24 месяца ---
     hz = [7, 30, 90, 180, 365]
     data["cohorts"] = query({"measures": ["cohorts.cohort_size", "cohorts.churn_rate"]
                              + [f"cohorts.arpu_d{h}" for h in hz] + [f"cohorts.retention_window_d{h}" for h in hz],
-                             "timeDimensions": [{"dimension": "cohorts.cohort_date", "granularity": "month",
-                                                 "dateRange": [coh_start, end]}],
+                             "timeDimensions": [{"dimension": "cohorts.cohort_date", "granularity": "week",
+                                                 "dateRange": coh}],
                              "order": {"cohorts.cohort_date": "asc"}})
     data["horizons"] = hz
     data["new_buyers"] = query({"measures": ["cohorts.cohort_size"], "dimensions": ["cohorts.traffic_source"],
-                                "timeDimensions": [{"dimension": "cohorts.cohort_date", "granularity": "month",
-                                                    "dateRange": cur}],
+                                "timeDimensions": [{"dimension": "cohorts.cohort_date", "granularity": "week",
+                                                    "dateRange": week}],
                                 "order": {"cohorts.cohort_date": "asc", "cohorts.traffic_source": "asc"}})
 
     # --- ABC-XYZ (снимок) ---
@@ -164,6 +171,22 @@ def main():
     data["rfm_grid"] = query({"measures": ["rfm.buyers", "rfm.avg_monetary"],
                               "dimensions": ["rfm.r_score", "rfm.f_score"],
                               "order": {"rfm.r_score": "asc", "rfm.f_score": "asc"}})
+    # состав сегментов: топ-200 покупателей каждого сегмента по выручке — клик по сегменту / ячейке R × F фильтрует
+    # список в браузере (на дашборде — cross-filter); колонки отдельно, строки массивами
+    cols = ["user_id", "segment", "rfm_cell", "country", "traffic_source", "last_order_at",
+            "recency_days", "orders", "monetary"]
+    rows = []
+    for seg in sorted(r["segment"] for r in data["rfm_segments"]):
+        rows += query({"measures": ["rfm.avg_recency_days", "rfm.avg_frequency", "rfm.monetary"],
+                       "dimensions": ["rfm.user_id", "rfm.segment", "rfm.rfm_cell",
+                                      "rfm.country", "rfm.traffic_source", "rfm.last_order_at"],
+                       "filters": [{"member": "rfm.segment", "operator": "equals", "values": [seg]}],
+                       "order": {"rfm.monetary": "desc", "rfm.user_id": "asc"}, "limit": 200})
+    rows.sort(key=lambda r: (-r["monetary"], r["user_id"]))
+    for r in rows:
+        r.update(last_order_at=str(r["last_order_at"])[:10], recency_days=r["avg_recency_days"],
+                 orders=r["avg_frequency"], monetary=round(r["monetary"], 2))
+    data["rfm_buyers"] = {"cols": cols, "rows": [[r[c] for c in cols] for r in rows]}
 
     # --- BCG (снимок): 36 категорий целиком, квадранты — в браузере суммами по категориям ---
     data["bcg"] = query({"measures": ["bcg.net_revenue", "bcg.net_revenue_prev", "bcg.revenue_growth",
@@ -200,6 +223,11 @@ def main():
     js = "// Сгенерировано scripts/build_demo.py — не править руками.\nwindow.DEMO = " + \
          json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n"
     (DOCS / "data.js").write_text(js)
+    # Pages отдаёт файлы с кэшем на 10 минут: хеш данных в адресе — страница не возьмёт из кэша прошлый data.js
+    index = DOCS / "index.html"
+    version = hashlib.md5(js.encode()).hexdigest()[:10]
+    index.write_text(re.sub(r'<script src="data\.js(\?v=\w+)?"></script>',
+                            f'<script src="data.js?v={version}"></script>', index.read_text()))
     shutil.copy(ROOT / "superset/assets/vc-logo.svg", DOCS / "vc-logo.svg")
     (DOCS / ".nojekyll").touch()      # GitHub Pages отдаёт файлы как есть, без Jekyll
     print(f"docs/data.js: {len(js) / 1024:.0f} KB, rows: "
